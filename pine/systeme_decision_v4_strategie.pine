@@ -1,0 +1,533 @@
+//@version=6
+// ============================================================
+// SYSTEME DE DECISION V4 - STRATEGIE DE BACKTEST (optimisee)
+// Base : systeme_decision_v3_strategie.pine (signaux A / B inchanges)
+//
+// Changements V4 (chacun est isolable pour comparer avec la V3) :
+//  1. Sortie RSI 70 appliquee au moteur A seulement (par defaut).
+//     En V3 elle coupait aussi les breakouts (moteur B) des que le RSI
+//     passait 70, c.-a-d. au debut des tendances fortes.
+//  2. Taille de position a risque fixe (1 % du capital / distance du stop),
+//     plafonnee a 25 % du capital. Option : ancienne taille fixe 10 %.
+//  3. Sortie "stagnation" optionnelle (desactivee par defaut).
+//  4. Un seul ordre stop par trade (identifiant de l'entree reelle).
+//  5. currency.NONE : resultats dans la devise du titre (pas de conversion
+//     USD parasite sur les actions europeennes) ; sans levier (margin 100).
+//  6. fill_orders_on_standard_ohlc : fills realistes meme sur Heikin Ashi.
+//  7. Tableau multi-periodes retire (4 appels request.security en moins,
+//     backtest plus rapide). Il reste dans la V3 pour l'usage live.
+//
+// Graphique de travail : DAILY. Alertes : « Appels de fonction alert() ».
+// Pour scanner une liste de titres : utiliser systeme_decision_v4_scanner.pine
+// ============================================================
+
+strategy("Systeme de decision V4 - Quantitatif",
+     shorttitle="Decision V4",
+     overlay=true,
+     initial_capital=100000,
+     currency=currency.NONE,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=10,
+     pyramiding=0,
+     commission_type=strategy.commission.percent,
+     commission_value=0.05,
+     slippage=1,
+     margin_long=100,
+     margin_short=100,
+     process_orders_on_close=false,
+     calc_on_every_tick=false,
+     calc_on_order_fills=false,
+     fill_orders_on_standard_ohlc=true)
+
+// ================= 1. PARAMETRES =================
+
+grpTrend = "1 - Tendance et score original"
+emaFastLen = input.int(20, "EMA rapide", minval=1, group=grpTrend)
+emaSlowLen = input.int(50, "EMA lente", minval=2, group=grpTrend)
+rsiLen = input.int(14, "RSI", minval=2, group=grpTrend)
+adxLen = input.int(14, "ADX / DI", minval=2, group=grpTrend)
+adxMin = input.float(20.0, "ADX minimum", minval=1, step=0.5, group=grpTrend)
+bullTh = input.int(5, "Score haussier minimum /9", minval=1, maxval=9, group=grpTrend)
+bearTh = input.int(-3, "Score baissier maximum /-9", minval=-9, maxval=-1, group=grpTrend)
+confBars = input.int(2, "Clotures de confirmation du score", minval=1, maxval=10, group=grpTrend)
+
+grpRegime = "2 - Regime de marche"
+erLen = input.int(20, "Efficiency Ratio - periode", minval=2, group=grpRegime)
+erMin = input.float(0.30, "Efficiency Ratio minimum", minval=0.05, maxval=1, step=0.05, group=grpRegime)
+donLen = input.int(20, "Donchian breakout - periode", minval=2, group=grpRegime)
+useWeekly = input.bool(true, "Utiliser le filtre Weekly confirme", group=grpRegime)
+useBenchmark = input.bool(false, "Activer filtre indice de reference", group=grpRegime)
+benchmarkSymbol = input.symbol("AMEX:SPY", "Indice de reference (adapter au marche)", group=grpRegime)
+useVolumeFilter = input.bool(false, "Exiger confirmation de volume", group=grpRegime)
+volLen = input.int(20, "Moyenne volume", minval=2, group=grpRegime)
+volMult = input.float(1.0, "Volume minimum x moyenne", minval=0.1, step=0.1, group=grpRegime)
+cooldownBars = input.int(5, "Delai entre deux entrees (barres)", minval=0, group=grpRegime)
+
+grpA = "3A - Moteur A : retournement / survente"
+enableA = input.bool(true, "Activer moteur A", group=grpA)
+rsiOS = input.float(30, "Seuil RSI survente", minval=5, maxval=45, group=grpA)
+oversoldLookback = input.int(10, "Survente recente dans les N barres", minval=2, group=grpA)
+pivotLen = input.int(5, "Force des pivots divergence", minval=2, group=grpA)
+divMemory = input.int(12, "Memoire divergence (barres)", minval=1, group=grpA)
+bullPtsMinA = input.int(2, "Confirmation haussiere minimum (0-7)", minval=1, maxval=7, group=grpA)
+requireRecentDeathCross = input.bool(false, "Exiger un Death Cross recent", group=grpA)
+deathCrossLookback = input.int(40, "Validite Death Cross (barres)", minval=1, group=grpA)
+
+grpB = "3B - Moteur B : tendance / breakout"
+enableB = input.bool(true, "Activer moteur B", group=grpB)
+requireAdxB = input.bool(true, "Exiger ADX minimum", group=grpB)
+requireErB = input.bool(true, "Exiger Efficiency Ratio minimum", group=grpB)
+
+grpExit = "4 - Sorties et protection des gains"
+atrLen = input.int(22, "ATR periode", minval=1, group=grpExit)
+atrMult = input.float(3.0, "Chandelier ATR multiple", minval=0.5, step=0.25, group=grpExit)
+tightAtrMult = input.float(2.0, "ATR multiple si retournement confirme", minval=0.5, step=0.25, group=grpExit)
+bearExitPts = input.int(4, "Points retournement pour resserrer le stop", minval=1, maxval=7, group=grpExit)
+closeOnBearTrend = input.bool(true, "Sortir si score baissier confirme", group=grpExit)
+closeOnReversal = input.bool(true, "Sortir si retournement confirme + prix sous EMA rapide", group=grpExit)
+rsiExitMode = input.string("Moteur A seulement", "Sortie RSI appliquee a", options=["Desactivee", "Moteur A seulement", "A et B"], group=grpExit)
+rsiOB = input.float(70, "Seuil RSI de sortie", minval=50, maxval=95, group=grpExit)
+stagBars = input.int(0, "Sortie stagnation : barres (0 = desactivee)", minval=0, group=grpExit)
+stagAtr = input.float(1.0, "Stagnation : gain minimum (multiple d'ATR)", minval=0, step=0.25, group=grpExit)
+
+grpRisk = "5 - Taille et couts de simulation"
+sizeMode = input.string("Risque fixe", "Mode de taille", options=["Risque fixe", "% du capital fixe"], group=grpRisk)
+riskPct = input.float(1.0, "Risque par trade (% du capital)", minval=0.1, step=0.1, group=grpRisk)
+maxPosPct = input.float(25.0, "Taille max d'une position (% du capital)", minval=1, maxval=100, group=grpRisk)
+fixedPct = input.float(10.0, "Taille fixe (% du capital)", minval=1, maxval=100, group=grpRisk)
+// Commission initiale : 0,05 % ; slippage initial : 1 tick (Proprietes de la strategie).
+
+grpDisplay = "6 - Affichage"
+showMainTable = input.bool(true, "Afficher tableau de decision", group=grpDisplay)
+showDonchian = input.bool(false, "Afficher canal Donchian", group=grpDisplay)
+showSignals = input.bool(true, "Afficher signaux A / B / sorties", group=grpDisplay)
+txtSizeIn = input.string("Normal", "Taille du texte des tableaux", options=["Petit", "Normal", "Grand"], group=grpDisplay)
+
+grpTP = "7 - Prise de benefice (position reelle)"
+buyPrice = input.float(0.0, "Prix d'achat (0 = non detenu)", minval=0, group=grpTP)
+buyTime = input.time(timestamp("01 Jan 2026 00:00 +0000"), "Date d'achat", group=grpTP)
+profitPct = input.float(10.0, "Seuil d'activation (%)", minval=0.5, step=0.5, group=grpTP)
+tpMult = input.float(1.5, "Stop serre - multiple d'ATR", minval=0.25, step=0.25, group=grpTP)
+tpMultWarn = input.float(1.0, "Stop serre si alerte retournement", minval=0.25, step=0.25, group=grpTP)
+
+txtSize = txtSizeIn == "Petit" ? size.small : txtSizeIn == "Grand" ? size.large : size.normal
+
+// ================= 2. INDICATEURS DE BASE =================
+
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+sma50 = ta.sma(close, 50)
+sma200 = ta.sma(close, 200)
+
+[macdLine, macdSignal, macdHist] = ta.macd(close, 12, 26, 9)
+rsi = ta.rsi(close, rsiLen)
+[diPlus, diMinus, adx] = ta.dmi(adxLen, adxLen)
+atr = ta.atr(atrLen)
+
+obv = ta.obv
+obvEma = ta.ema(obv, 20)
+
+volSma = ta.sma(volume, volLen)
+hasVolume = not na(volume) and volume > 0 and not na(volSma) and volSma > 0
+volRatio = hasVolume ? volume / volSma : na
+volumeOK = not useVolumeFilter or not hasVolume or volRatio >= volMult
+
+deathCross = ta.crossunder(sma50, sma200)
+
+// RSI qui atteint le seuil de sortie (calcule a chaque barre)
+rsiCrossOB = ta.crossover(rsi, rsiOB)
+
+// ================= 3. DONCHIAN ET EFFICIENCY RATIO =================
+
+// Canal decale d'une barre : la barre courante ne participe pas
+// au calcul du niveau qu'elle doit casser.
+donchianHigh = ta.highest(high, donLen)[1]
+donchianLow = ta.lowest(low, donLen)[1]
+
+netMove = math.abs(close - close[erLen])
+pathMove = ta.sma(math.abs(ta.change(close)), erLen) * erLen
+efficiencyRatio = not na(pathMove) and pathMove > 0 ? netMove / pathMove : 0.0
+
+// ================= 4. DONNEES HIGHER TIMEFRAME CONFIRMEES =================
+
+// Valeur Weekly precedente, deja cloturee : methode anti-repainting.
+weeklyUp = request.security(syminfo.tickerid, "W",
+     (close[1] > ta.ema(close, 20)[1]),
+     lookahead=barmerge.lookahead_on)
+
+benchmarkUp = request.security(benchmarkSymbol, "D",
+     (close[1] > ta.sma(close, 200)[1]),
+     lookahead=barmerge.lookahead_on)
+
+weeklyOK = not useWeekly or weeklyUp
+benchmarkOK = not useBenchmark or benchmarkUp
+
+// ================= 5. SCORE ORIGINAL SUR 9 =================
+
+s1 = close > emaSlow ? 1 : -1
+s2 = emaFast > emaSlow ? 1 : -1
+s3 = emaSlow > emaSlow[5] ? 1 : -1
+s4 = macdLine > macdSignal ? 1 : -1
+s5 = rsi > 50 ? 1 : -1
+s6 = adx > adxMin ? (diPlus > diMinus ? 1 : -1) : 0
+s7 = hasVolume ? (obv > obvEma ? 1 : -1) : 0
+s8 = weeklyUp ? 1 : -1
+s9 = close > sma200 ? 1 : -1
+
+score = s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9
+
+bullConfirmed = ta.lowest(score, confBars) >= bullTh
+bearConfirmed = ta.highest(score, confBars) <= bearTh
+
+// ================= 6. DIVERGENCES RSI ET OBV =================
+
+pivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+pivotLow = ta.pivotlow(low, pivotLen, pivotLen)
+
+rsiAtPivot = rsi[pivotLen]
+obvAtPivot = obv[pivotLen]
+
+var float previousPriceHigh = na
+var float previousRsiHigh = na
+var float previousObvHigh = na
+var float previousPriceLow = na
+var float previousRsiLow = na
+var float previousObvLow = na
+
+bearDivRsi = false
+bearDivObv = false
+bullDivRsi = false
+bullDivObv = false
+
+if not na(pivotHigh)
+    if not na(previousPriceHigh)
+        bearDivRsi := pivotHigh > previousPriceHigh and rsiAtPivot < previousRsiHigh
+        bearDivObv := hasVolume and pivotHigh > previousPriceHigh and obvAtPivot < previousObvHigh
+    previousPriceHigh := pivotHigh
+    previousRsiHigh := rsiAtPivot
+    previousObvHigh := obvAtPivot
+
+if not na(pivotLow)
+    if not na(previousPriceLow)
+        bullDivRsi := pivotLow < previousPriceLow and rsiAtPivot > previousRsiLow
+        bullDivObv := hasVolume and pivotLow < previousPriceLow and obvAtPivot > previousObvLow
+    previousPriceLow := pivotLow
+    previousRsiLow := rsiAtPivot
+    previousObvLow := obvAtPivot
+
+bearRsiActive = nz(ta.barssince(bearDivRsi), 10000) <= divMemory
+bearObvActive = nz(ta.barssince(bearDivObv), 10000) <= divMemory
+bullRsiActive = nz(ta.barssince(bullDivRsi), 10000) <= divMemory
+bullObvActive = nz(ta.barssince(bullDivObv), 10000) <= divMemory
+
+// ================= 7. SCORE DE RETOURNEMENT =================
+
+macdFading = macdHist > 0 and macdHist < macdHist[1] and macdHist[1] < macdHist[2]
+macdImproving = macdHist > macdHist[1] and macdHist[1] > macdHist[2]
+
+bearPoints = (bearRsiActive ? 2 : 0) +
+     (bearObvActive ? 2 : 0) +
+     (macdFading ? 1 : 0) +
+     (close < emaFast ? 1 : 0) +
+     (hasVolume and obv < obvEma ? 1 : 0)
+
+bullPoints = (bullRsiActive ? 2 : 0) +
+     (bullObvActive ? 2 : 0) +
+     (macdImproving ? 1 : 0) +
+     (close > emaFast ? 1 : 0) +
+     (hasVolume and obv > obvEma ? 1 : 0)
+
+// ================= 8. REGIME DE MARCHE =================
+
+bullRegime = close > emaSlow and
+     emaFast > emaSlow and
+     emaSlow > emaSlow[5] and
+     (not requireAdxB or adx >= adxMin) and
+     (not requireErB or efficiencyRatio >= erMin)
+
+bearRegime = close < emaSlow and
+     emaFast < emaSlow and
+     emaSlow < emaSlow[5]
+
+// ================= 9. MOTEUR A : RETOURNEMENT =================
+
+recentOversold = ta.lowest(rsi, oversoldLookback) < rsiOS
+rsiReclaim = ta.crossover(rsi, rsiOS)
+
+recentDeathCross = nz(ta.barssince(deathCross), 10000) <= deathCrossLookback
+deathCrossOK = not requireRecentDeathCross or recentDeathCross
+
+bullEvidenceA = bullRsiActive or bullObvActive or macdImproving
+priceConfirmA = close > emaFast or close > high[1]
+
+weeklyReversalOK = not useWeekly or weeklyUp or bullPoints >= 3
+
+setupA = enableA and
+     recentOversold and
+     rsiReclaim and
+     bullEvidenceA and
+     bullPoints >= bullPtsMinA and
+     priceConfirmA and
+     deathCrossOK and
+     weeklyReversalOK and
+     volumeOK and
+     benchmarkOK
+
+// ================= 10. MOTEUR B : TENDANCE ET BREAKOUT =================
+
+donchianBreakout = close > donchianHigh
+
+setupB = enableB and
+     bullRegime and
+     donchianBreakout and
+     bullConfirmed and
+     weeklyOK and
+     benchmarkOK and
+     volumeOK
+
+// ================= 11. TAILLE, COOLDOWN ET ENTREES =================
+
+// Risque fixe : quantite = (capital x risque %) / distance du stop initial,
+// plafonnee a maxPosPct % du capital. Pas de levier.
+stopDist = atrMult * atr
+qtyRisk = stopDist > 0 ? strategy.equity * riskPct / 100 / stopDist : na
+qtyCap = strategy.equity * maxPosPct / 100 / close
+qtyFixed = strategy.equity * fixedPct / 100 / close
+entryQty = sizeMode == "Risque fixe" ? math.min(qtyRisk, qtyCap) : qtyFixed
+sizeOK = not na(entryQty) and entryQty > 0 and not na(atr)
+
+var int lastEntryBar = na
+cooldownOK = na(lastEntryBar) or bar_index - lastEntryBar >= cooldownBars
+
+flat = strategy.position_size == 0
+confirmedBar = barstate.isconfirmed
+
+entryA = confirmedBar and flat and cooldownOK and sizeOK and setupA
+entryB = confirmedBar and flat and cooldownOK and sizeOK and setupB
+
+// Si les deux moteurs se declenchent sur la meme cloture : A en priorite.
+var string posId = ""
+var float trailStop = na
+var float highestSinceEntry = na
+var int entryBarIndex = na
+
+if entryA
+    posId := "A"
+    lastEntryBar := bar_index
+    highestSinceEntry := high
+    entryBarIndex := bar_index
+    trailStop := close - atrMult * atr
+    strategy.entry("A", strategy.long, qty=entryQty, comment="Moteur A - Retournement")
+    strategy.exit("Stop A", from_entry="A", stop=trailStop, comment="Stop initial / Chandelier")
+
+else if entryB
+    posId := "B"
+    lastEntryBar := bar_index
+    highestSinceEntry := high
+    entryBarIndex := bar_index
+    trailStop := close - atrMult * atr
+    strategy.entry("B", strategy.long, qty=entryQty, comment="Moteur B - Breakout")
+    strategy.exit("Stop B", from_entry="B", stop=trailStop, comment="Stop initial / Chandelier")
+
+// ================= 12. SORTIES : CHANDELIER, INVALIDATION, RSI, STAGNATION =================
+
+inPosition = strategy.position_size > 0
+
+// Position reelle de l'utilisateur (section 13) : definie ici pour les alertes.
+holdsReal = buyPrice > 0 and time >= buyTime
+
+rsiExitOn = rsiExitMode == "A et B" or (rsiExitMode == "Moteur A seulement" and posId == "A")
+barsHeld = na(entryBarIndex) ? 0 : bar_index - entryBarIndex
+openGainAtr = inPosition and atr > 0 ? (close - strategy.position_avg_price) / atr : na
+
+reversalExit = inPosition and closeOnReversal and bearPoints >= bearExitPts and close < emaFast
+trendExit = inPosition and closeOnBearTrend and bearConfirmed
+rsiExit = inPosition and rsiExitOn and rsiCrossOB
+stagExit = inPosition and stagBars > 0 and barsHeld >= stagBars and openGainAtr < stagAtr
+exitNow = confirmedBar and (reversalExit or trendExit or rsiExit or stagExit)
+exitReason = rsiExit ? "RSI " + str.tostring(rsiOB, "#") + " atteint" : reversalExit ? "Retournement confirme" : trendExit ? "Score baissier confirme" : stagExit ? "Stagnation" : ""
+
+if inPosition
+    highestSinceEntry := na(highestSinceEntry) ? high : math.max(highestSinceEntry, high)
+
+    reversalWarning = bearPoints >= bearExitPts
+    activeAtrMultiple = reversalWarning ? tightAtrMult : atrMult
+
+    candidateStop = highestSinceEntry - activeAtrMultiple * atr
+    trailStop := na(trailStop) ? candidateStop : math.max(trailStop, candidateStop)
+
+    // Un seul ordre stop, rattache a l'entree reellement ouverte.
+    strategy.exit("Stop " + posId, from_entry=posId, stop=trailStop, comment="Chandelier ATR")
+
+    if exitNow
+        strategy.close_all(comment=exitReason)
+
+// Reinitialisation une fois la position fermee.
+if not inPosition and strategy.position_size[1] > 0
+    trailStop := na
+    highestSinceEntry := na
+    entryBarIndex := na
+
+// Sortie par le stop ATR : trade vient d'etre ferme par un ordre stop
+closedNow = strategy.closedtrades > nz(strategy.closedtrades[1])
+lastExitComment = strategy.closedtrades > 0 ? strategy.closedtrades.exit_comment(strategy.closedtrades - 1) : ""
+stopExitNow = closedNow and (lastExitComment == "Chandelier ATR" or lastExitComment == "Stop initial / Chandelier")
+
+// ================= 13. PRISE DE BENEFICE (POSITION REELLE) =================
+
+// Independante de la position simulee : suit ton vrai prix d'achat.
+tpWarn = bearPoints >= bearExitPts
+tightBase = ta.highest(high, 10) - (tpWarn ? tpMultWarn : tpMult) * atr
+
+var bool tpArmed = false
+var bool tpDone = false
+var float tpStop = na
+takeProfit = false
+
+if holdsReal and not tpArmed and not tpDone and close >= buyPrice * (1 + profitPct / 100)
+    tpArmed := true
+    tpStop := tightBase
+else if tpArmed
+    if close < tpStop
+        takeProfit := true
+        tpArmed := false
+        tpDone := true
+    else
+        tpStop := math.max(tpStop, tightBase)
+
+gainPct = buyPrice > 0 ? (close / buyPrice - 1) * 100 : na
+
+// ================= 14. ALERTES (UNE alerte « alert() » par graphique) =================
+
+held = inPosition or holdsReal
+
+reversalWarningSignal = held and bearPoints >= bearExitPts and bearPoints[1] < bearExitPts
+// Position simulee : regle du mode choisi. Position reelle : toute alerte RSI sauf si desactivee.
+rsiExitSignal = confirmedBar and rsiCrossOB and rsiExitMode != "Desactivee" and ((inPosition and rsiExitOn) or holdsReal)
+
+if entryA
+    alert("ACHAT A (retournement) " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | RSI " + str.tostring(rsi, "#.0") + " | stop " + str.tostring(trailStop, format.mintick), alert.freq_once_per_bar_close)
+if entryB
+    alert("ACHAT B (breakout) " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | score " + str.tostring(score) + "/9 | stop " + str.tostring(trailStop, format.mintick), alert.freq_once_per_bar_close)
+if reversalWarningSignal
+    alert("ALERTE RETOURNEMENT " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | " + str.tostring(bearPoints) + "/7 - stop resserre", alert.freq_once_per_bar_close)
+if rsiExitSignal
+    alert("SORTIE RSI " + str.tostring(rsiOB, "#") + " " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | RSI " + str.tostring(rsi, "#.0") + (buyPrice > 0 ? " | gain " + str.tostring(gainPct, "#.0") + " %" : ""), alert.freq_once_per_bar_close)
+if exitNow and not rsiExit
+    alert("SORTIE " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | " + exitReason, alert.freq_once_per_bar_close)
+if stopExitNow
+    alert("SORTIE STOP ATR " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | stop chandelier touche", alert.freq_once_per_bar_close)
+if takeProfit
+    alert("PRISE DE BENEFICE " + syminfo.ticker + " a " + str.tostring(close, format.mintick) + " | gain " + str.tostring(gainPct, "#.0") + " %", alert.freq_once_per_bar_close)
+
+// ================= 15. AFFICHAGE GRAPHIQUE =================
+
+plot(emaFast, "EMA 20", color=color.new(color.blue, 0), linewidth=2)
+plot(emaSlow, "EMA 50", color=color.new(color.orange, 0), linewidth=2)
+plot(sma200, "SMA 200", color=color.new(color.purple, 0), linewidth=2)
+
+plot(inPosition ? trailStop : na, "Stop Chandelier ATR",
+     color=color.new(color.red, 0), linewidth=2, style=plot.style_linebr)
+plot(tpArmed ? tpStop : na, "Stop prise de benefice",
+     color=color.new(color.fuchsia, 0), linewidth=2, style=plot.style_linebr)
+
+plot(showDonchian ? donchianHigh : na, "Donchian haut",
+     color=color.new(color.aqua, 25), style=plot.style_linebr)
+plot(showDonchian ? donchianLow : na, "Donchian bas",
+     color=color.new(color.aqua, 25), style=plot.style_linebr)
+
+plotshape(showSignals and entryA, title="ACHAT A",
+     style=shape.labelup, location=location.belowbar,
+     color=color.new(color.orange, 0), text="ACHAT A",
+     textcolor=color.white, size=size.small)
+
+plotshape(showSignals and entryB, title="ACHAT B",
+     style=shape.labelup, location=location.belowbar,
+     color=color.new(color.green, 0), text="ACHAT B",
+     textcolor=color.white, size=size.small)
+
+plotshape(showSignals and reversalWarningSignal, title="ALERTE RETOURNEMENT",
+     style=shape.triangledown, location=location.abovebar,
+     color=color.new(color.yellow, 0), text="ALERTE",
+     textcolor=color.black, size=size.tiny)
+
+plotshape(showSignals and rsiExitSignal, title="SORTIE RSI",
+     style=shape.labeldown, location=location.abovebar,
+     color=color.new(color.red, 0), text="RSI",
+     textcolor=color.white, size=size.small)
+
+plotshape(showSignals and takeProfit, title="PRISE DE BENEFICE",
+     style=shape.labeldown, location=location.abovebar,
+     color=color.new(color.fuchsia, 0), text="BENEF.",
+     textcolor=color.white, size=size.small)
+
+bgcolor(inPosition ? color.new(color.green, 92) : bearRegime ? color.new(color.red, 94) : na)
+
+// ================= 16. TABLEAU PRINCIPAL =================
+
+var table dashboard = table.new(position.top_right, 2, 16,
+     bgcolor=color.new(color.black, 5),
+     frame_color=color.gray, frame_width=1,
+     border_color=color.new(color.gray, 65), border_width=1)
+
+f_cell(_row, _label, _value, _bg) =>
+    table.cell(dashboard, 0, _row, _label,
+         text_color=color.white, bgcolor=color.new(color.gray, 75),
+         text_size=txtSize, text_halign=text.align_left)
+    table.cell(dashboard, 1, _row, _value,
+         text_color=color.white, bgcolor=_bg,
+         text_size=txtSize, text_halign=text.align_left)
+
+decisionText = inPosition ?
+     (bearPoints >= bearExitPts ? "POSITION - STOP RESSERRE" : "CONSERVER - TENDANCE") :
+     (setupA ? "ACHAT A A CONFIRMER" :
+     setupB ? "ACHAT B A CONFIRMER" :
+     bullRegime ? "SURVEILLER BREAKOUT" : "ATTENDRE")
+
+scoreColor = score >= bullTh ? color.new(color.green, 15) :
+     score <= bearTh ? color.new(color.red, 15) : color.new(color.gray, 35)
+
+tpText = buyPrice <= 0 ? "NON DETENU" :
+     tpDone ? "DECLENCHEE" :
+     tpArmed ? "ARMEE - STOP " + str.tostring(tpStop, format.mintick) :
+     str.tostring(gainPct, "#.0") + " % (seuil " + str.tostring(profitPct, "#.#") + " %)"
+
+rsiExitText = rsiExitMode == "Desactivee" ? "DESACTIVEE" :
+     (rsiExitMode == "A et B" ? "A + B" : "A SEUL") + " (" + str.tostring(rsiOB, "#") + ")"
+
+if barstate.islast and showMainTable
+    f_cell(0, "SYSTEME V4", timeframe.isdaily ? "DAILY" : "UTILISER DAILY",
+         timeframe.isdaily ? color.new(color.green, 20) : color.new(color.orange, 10))
+    f_cell(1, "DECISION", decisionText,
+         inPosition ? color.new(color.green, 20) : color.new(color.gray, 35))
+    f_cell(2, "SCORE ORIGINAL", str.tostring(score) + " / 9", scoreColor)
+    f_cell(3, "REGIME", bullRegime ? "HAUSSIER" : bearRegime ? "BAISSIER" : "LATERAL / MIXTE",
+         bullRegime ? color.new(color.green, 20) : bearRegime ? color.new(color.red, 20) : color.new(color.gray, 35))
+    f_cell(4, "EFFICIENCY RATIO", str.tostring(efficiencyRatio, "#.00"),
+         efficiencyRatio >= erMin ? color.new(color.green, 25) : color.new(color.gray, 35))
+    f_cell(5, "ADX", str.tostring(adx, "#.0"),
+         adx >= adxMin ? color.new(color.green, 25) : color.new(color.gray, 35))
+    f_cell(6, "RSI", str.tostring(rsi, "#.0"),
+         rsi < rsiOS ? color.new(color.orange, 15) : rsi >= rsiOB ? color.new(color.red, 15) : color.new(color.gray, 35))
+    f_cell(7, "WEEKLY CONFIRME", weeklyUp ? "HAUSSIER" : "BAISSIER",
+         weeklyUp ? color.new(color.green, 25) : color.new(color.red, 25))
+    f_cell(8, "FILTRE BENCHMARK", useBenchmark ? benchmarkSymbol + " : " + (benchmarkUp ? "HAUSSIER" : "BAISSIER") : "DESACTIVE (" + benchmarkSymbol + " " + (benchmarkUp ? "haussier" : "baissier") + ")",
+         not useBenchmark ? color.new(color.orange, 30) : benchmarkUp ? color.new(color.green, 25) : color.new(color.red, 25))
+    f_cell(9, "VOLUME", hasVolume ? str.tostring(volRatio, "#.00") + " x" : "N/D",
+         volumeOK ? color.new(color.green, 25) : color.new(color.orange, 15))
+    f_cell(10, "MOTEUR A", setupA ? "ACTIF" : "INACTIF",
+         setupA ? color.new(color.orange, 15) : color.new(color.gray, 35))
+    f_cell(11, "MOTEUR B", setupB ? "ACTIF" : "INACTIF",
+         setupB ? color.new(color.green, 15) : color.new(color.gray, 35))
+    f_cell(12, "STOP ATR", inPosition ? str.tostring(trailStop, format.mintick) : "AUCUNE POSITION",
+         inPosition ? color.new(color.red, 25) : color.new(color.gray, 35))
+    f_cell(13, "SORTIE RSI", rsiExitText,
+         rsiExitMode != "Desactivee" ? color.new(color.green, 30) : color.new(color.gray, 35))
+    f_cell(14, "PRISE DE BENEF.", tpText,
+         tpArmed ? color.new(color.fuchsia, 25) : tpDone ? color.new(color.green, 20) : color.new(color.gray, 35))
+    f_cell(15, "QTE PROCHAINE ENTREE", sizeOK ? str.tostring(entryQty, "#.##") : "N/D",
+         color.new(color.gray, 35))
+
+// Les ordres strategy.entry/exit/close alimentent le Strategy Tester.
+// Les alertes passent toutes par alert() : dans la fenetre d'alerte,
+// choisir « Appels de fonction alert() uniquement ».
