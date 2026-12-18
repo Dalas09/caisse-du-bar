@@ -42,7 +42,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Caisse du Bar 1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Casa Bella 1.0.${{ github.run_number }}
           files: caisse-du-bar.apk
 
   windows:

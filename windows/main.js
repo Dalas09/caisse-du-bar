@@ -13,7 +13,7 @@ app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(
 function createWindow() {
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
-    width: 480, height: 860, minWidth: 360, minHeight: 600, title: "Caisse du Bar", backgroundColor: "#f4f0ea",
+    width: 480, height: 860, minWidth: 360, minHeight: 600, title: "Casa Bella", backgroundColor: "#f4f0ea",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, "caisse.html"));

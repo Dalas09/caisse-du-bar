@@ -1,4 +1,4 @@
-<title>Caisse du Bar</title>
+<title>Casa Bella</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 /* Layout: one-screen phone app, top bar + scrolling view + fixed bottom tab bar; amber "bottle label" accent on warm ink neutrals */
@@ -131,7 +131,7 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 
 <div class="app">
   <header class="top">
-    <h1 class="brand" id="brand">Caisse du Bar</h1>
+    <h1 class="brand" id="brand">Casa Bella</h1>
     <div class="hd-right"><button class="role" id="rolebtn" data-act="role">Serveur</button>
     <div class="sync" id="sync"><span class="dot"></span><span>Chargement…</span></div></div>
   </header>
@@ -152,20 +152,61 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 "use strict";
 const RATE = 655.957; // 1 € = 655,957 FCFA (parité fixe)
 const LS_KEY = "caisse-bar.v1";
-const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts"];
-const CATS = ["Bières","Boosters & mix","Jus","Alcools","Vins"];
+const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts","overtime"];
+const CATS = ["Entrées","Plats africains","Accompagnements","Fast food","Braise","Bières locales","Boosters","Bières étrangères","Softs & eaux","Whisky & liqueurs","Vins rouges","Vins blancs"];
+const BAR_DEFAULT = "Casa Bella";
 
-// Carte du bar fournie par le gérant (prix de vente en FCFA). Utilisée par le bouton "Installer la carte".
+// Carte de Casa Bella, bar-restaurant (prix de vente en FCFA). Utilisée par « Installer la carte Casa Bella ».
+// [nom, catégorie, prix, options] ; options.old = identifiant d'un produit de l'ancienne carte à reprendre (stock, prix d'achat),
+// options.max = prix maximum (le prix se choisit à la vente), options.opts = prix proposés à la vente.
 const CARTE = [
-  ["Grande Régab","Bières",700],["Petite Régab","Bières",500],["33 Export","Bières",700],["Beaufort","Bières",700],
-  ["Sombreros","Bières",700],["Doppel","Bières",700],["Guinness","Bières",1000],["Moyenne Heineken","Bières",1300],
-  ["Petite Heineken","Bières",1500],["Desperados","Bières",2000],["Régab en canette","Bières",1300],
-  ["Grande Royal Dutch","Bières",1500],["Petite Royal Dutch","Bières",1000],["Bavaria","Bières",1200],
-  ["Booster Zombie","Boosters & mix",800],["Booster Tropical","Boosters & mix",800],["Booster Whisky cola","Boosters & mix",800],
-  ["Booster Gin Tonic","Boosters & mix",800],["Booster Gingembre","Boosters & mix",800],["XXL","Boosters & mix",800],
-  ["Smirnoff","Boosters & mix",2000],["Vino cola","Boosters & mix",1000],
-  ["Grand jus","Jus",700],["Canette de jus","Jus",800],
-  ["Liqueur (dose)","Alcools",2000,3000],["Vodka (dose)","Alcools",2000],["Vin (bouteille)","Vins",5000,10000]
+  ["Salade composée","Entrées",3000],["Crevettes sautées à la crème","Entrées",3500],
+  ["Queue dans son jus","Plats africains",4000],["Bouillon de poisson","Plats africains",3000],["Dindon fumé nyembouet","Plats africains",3000],
+  ["Poule fumée à l'odika","Plats africains",3000],["Follon poissons","Plats africains",3000],["Follon crevettes fraîches","Plats africains",4000],
+  ["Feuille de manioc poisson","Plats africains",3500],["Biche dans son jus","Plats africains",4000],["Sanglier dans son jus","Plats africains",5000],
+  ["Crocodile dans son jus","Plats africains",4000],["Gazelle dans son jus","Plats africains",3500],["Gombo royal","Plats africains",6500],
+  ["Poisson salé","Plats africains",4000],
+  ["Accompagnement","Accompagnements",1000],["Accompagnement braise","Accompagnements",500],
+  ["Omelette jambon fromage","Fast food",2000],["Poulet simple","Fast food",1500],["Spaghetti boulettes de viande","Fast food",2500],
+  ["Filet de bœuf pommes de terre","Fast food",3500],["Viande banane manioc","Fast food",2000],["Poulet beignets","Fast food",2000],
+  ["Cuisse de poulet","Braise",1300],["Brochette d'aile","Braise",500],["Brochettes de cotis","Braise",1000],["Brochettes de viande","Braise",1000],
+  ["Brochettes de poisson","Braise",2000],["Poisson braisé","Braise",2000,{max:8000,opts:[2000,3000,4000,5000,6000,8000]}],
+  ["Saucisse de Toulouse","Braise",2000],["Entrecôte braisée","Braise",3000],
+  ["Régab 65cl","Bières locales",700,{old:"grande-regab"}],["Régab 33cl","Bières locales",500,{old:"petite-regab"}],["Castel 33cl","Bières locales",700],
+  ["33 Export 33cl","Bières locales",700,{old:"33-export"}],["Beaufort 33cl","Bières locales",700,{old:"beaufort"}],["Sombreros","Bières locales",700],
+  ["Doppel","Bières locales",700],["Guinness","Bières locales",1000],
+  ["Booster Zombie","Boosters",800],["Booster Tropical","Boosters",800],["Booster Whisky cola","Boosters",800],["Booster Gin Tonic","Boosters",800],
+  ["Booster Gingembre","Boosters",800],["XXL","Boosters",800],
+  ["Moyenne Heineken","Bières étrangères",1500],["Petite Heineken","Bières étrangères",1300],["1664","Bières étrangères",1500],
+  ["Desperados","Bières étrangères",2000],["Ice Smirnoff","Bières étrangères",2000,{old:"smirnoff"}],["Savanna","Bières étrangères",2000],
+  ["Régab en canette","Bières étrangères",1300],["Grande Royal Dutch","Bières étrangères",1500],["Petite Royal Dutch","Bières étrangères",1000],
+  ["Bavaria","Bières étrangères",1300],["Vino cola","Bières étrangères",1000],
+  ["Jus 65cl","Softs & eaux",700,{old:"grand-jus"}],["Canette de jus","Softs & eaux",1000],["Sirop","Softs & eaux",800],["Jus de fruit","Softs & eaux",1000],
+  ["Chill canette","Softs & eaux",800],["Chill bouteille","Softs & eaux",700],["Redbull","Softs & eaux",2000],["Eau 1L","Softs & eaux",1000],["Eau 0,5L","Softs & eaux",600],
+  ["Jack gentleman","Whisky & liqueurs",2000],["Black label","Whisky & liqueurs",2500],["Black & White","Whisky & liqueurs",2000],
+  ["Saint James","Whisky & liqueurs",2000],["Malibu","Whisky & liqueurs",3000],["JB","Whisky & liqueurs",2000],["White horse","Whisky & liqueurs",2000],
+  ["Red label","Whisky & liqueurs",2500],["Suze","Whisky & liqueurs",2000],["Campari","Whisky & liqueurs",2000],["Get 27","Whisky & liqueurs",2000],
+  ["Jack Daniel's honey","Whisky & liqueurs",3000],["Martini blanc","Whisky & liqueurs",2000],["Martini rouge","Whisky & liqueurs",2000],
+  ["Vodka Absolut","Whisky & liqueurs",2000,{old:"vodka-dose"}],["Label 5","Whisky & liqueurs",2000],["Baileys","Whisky & liqueurs",2000],
+  ["Tequila","Whisky & liqueurs",1000],["Royal cicle","Whisky & liqueurs",2000],["Pol Remy","Whisky & liqueurs",5000],["Caïcaï","Whisky & liqueurs",500],
+  ["Château d'Arcins","Vins rouges",20000],["Château Ferrande","Vins rouges",23000],["Castillo del Rio","Vins rouges",2500],
+  ["Château Barreyres","Vins rouges",20000],["Château Teyssier","Vins rouges",19000],["Château Farail","Vins rouges",23000],
+  ["Château Reysson","Vins rouges",20000],["Château Bousquet","Vins rouges",15000],["Maison Bouey","Vins rouges",20000],
+  ["Mouton Cadet","Vins rouges",16000],["Petit merlot / Chenet","Vins rouges",2500],["Grand Versant rouge","Vins rouges",5000],["Terre de Crus","Vins rouges",5000],
+  ["Amour doré","Vins blancs",5000],["Monbazillac","Vins blancs",15000],["Domaine du Touch","Vins blancs",10000],["Maison Castel","Vins blancs",10000],
+  ["Château Belles Vignes","Vins blancs",10000],["Château Haut Domingue","Vins blancs",10000],["Château Minvielle","Vins blancs",10000],
+  ["Roques Tauzin","Vins blancs",10000],["Petit Chenet blanc","Vins blancs",2500],["Grand Versant blanc","Vins blancs",3000],["Grand Sud","Vins blancs",5000],
+  ["Duras","Vins blancs",5000],["El Chico","Vins blancs",9000]
+];
+const CARTE_OLD = ["liqueur-dose","vin-bouteille"]; // produits de l'ancienne carte remplacés par la carte détaillée
+
+// Équipe et horaires par défaut (modifiables dans Réglages). days : 0 = dimanche … 6 = samedi ; end "00:00" = minuit.
+const TEAM_DEFAULT = [
+  {name:"Maelle", job:"Gérante · service de jour", days:[2,3,4,5,6,0], start:"09:00", end:"17:00", rate:0},
+  {name:"Carmelia", job:"Service du soir", days:[2,3,4,5,6,0], start:"17:00", end:"00:00", rate:0},
+  {name:"Larissa", job:"Superviseure · boîte de nuit Dalas (horaires à définir)", days:[], start:"", end:"", rate:0},
+  {name:"Serveuse Dalas 1", job:"Boîte de nuit Dalas (prénom et horaires à définir)", days:[], start:"", end:"", rate:0},
+  {name:"Serveuse Dalas 2", job:"Boîte de nuit Dalas (prénom et horaires à définir)", days:[], start:"", end:"", rate:0}
 ];
 
 /* ---------- application téléphone (impression Bluetooth) ---------- */
@@ -220,13 +261,14 @@ const DEFAULT_ADMIN_PIN = ""; // empreinte du code de départ, injectée à la c
 const pins = () => { const m = S.settings.main || {}; return m.adminPin ? m : {...m, adminPin: DEFAULT_ADMIN_PIN}; };
 const hasAdminPin = () => !!pins().adminPin;
 const canAdmin = () => role === "admin";
-const canCost = () => role === "admin" || role === "gest";
-const ROLE_NAMES = {admin:"Administrateur", gest:"Gérante", staff:"Serveur"};
+const canCost = () => role === "admin" || role === "gest" || role === "sup";
+const canSupervise = () => role === "admin" || role === "sup"; // patron et superviseure : contrôle des annulations, réductions et heures
+const ROLE_NAMES = {admin:"Administrateur", gest:"Gérante", sup:"Superviseure", staff:"Serveur"};
 let unlocked = false; // vrai seulement après un code correct
 function initRole(){ if(!unlocked) role = hasAdminPin() ? "staff" : "admin"; }
 function lock(){ if(hasAdminPin() && role !== "staff"){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; closeModal(); render(); toast("Application verrouillée."); } }
 function showPin(){
-  openModal(`<h2>Entrer un code</h2><p style="color:var(--muted)">Code administrateur ou code gérante.</p>
+  openModal(`<h2>Entrer un code</h2><p style="color:var(--muted)">Code administrateur, superviseure ou gérante.</p>
   <div class="form"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Code">
   <button class="btn pri" data-act="unlock">Déverrouiller</button></div>`, {kind:"pin"});
   setTimeout(()=>{ const i=$("#pin"); if(i) i.focus(); }, 50);
@@ -235,7 +277,7 @@ let idleT;
 function bumpIdle(){ clearTimeout(idleT); idleT = setTimeout(lock, 10*60*1000); }
 
 /* ---------- données : cache local + base partagée ---------- */
-const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{} };
+const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{}, overtime:{} };
 let queue = [];            // écritures en attente (hors ligne)
 let db = null, online = false, loaded = false;
 
@@ -358,13 +400,13 @@ function subscribe(){
     charges: db.collection("charges").where("day",">=",since), moves: db.collection("moves").where("day",">=",since),
     tickets: db.collection("tickets").where("day",">=",since),
     apparts: db.collection("apparts"), locations: db.collection("locations"),
-    shifts: db.collection("shifts").where("day",">=",since)
+    shifts: db.collection("shifts").where("day",">=",since), overtime: db.collection("overtime").where("day",">=",since)
   };
   Object.entries(queries).forEach(([coll,q])=>{
     q.onSnapshot(snap=>{
       const m = {}; snap.docs.forEach(d=>{ m[d.id] = d.data(); });
       // garder les données plus anciennes déjà chargées (tickets hors fenêtre) et les écritures en attente
-      if(coll === "tickets" || coll === "charges" || coll === "moves" || coll === "shifts"){
+      if(coll === "tickets" || coll === "charges" || coll === "moves" || coll === "shifts" || coll === "overtime"){
         Object.entries(S[coll]).forEach(([id,v])=>{ if(v.day < since) m[id] = v; });
       }
       S[coll] = m;
@@ -383,7 +425,7 @@ let period = {mode:"jour", ref:new Date()};
 
 const products = () => Object.entries(S.products).map(([id,p])=>({id,...p})).filter(p=>!p.hidden)
   .sort((a,b)=> (CATS.indexOf(a.cat)-CATS.indexOf(b.cat)) || ((a.order??999)-(b.order??999)) || a.name.localeCompare(b.name));
-const barName = () => (S.settings.main && S.settings.main.barName) || "Caisse du Bar";
+const barName = () => (S.settings.main && S.settings.main.barName) || BAR_DEFAULT;
 const cartTotal = c => c.reduce((s,l)=>s+l.price*l.qty,0);
 const stockState = p => p.stock == null ? null : p.stock <= 0 ? "out" : p.stock <= (p.alert ?? 6) ? "low" : "ok";
 
@@ -402,19 +444,19 @@ function render(){
 }
 
 function viewLocked(){
-  return `<div class="empty"><p><b>Réservé au patron et à la gérante.</b></p><p>Le chiffre d'affaires et les locations s'affichent après avoir entré un code.</p><button class="btn pri" data-act="role">Entrer un code</button></div>`;
+  return `<div class="empty"><p><b>Réservé au patron, à la superviseure et à la gérante.</b></p><p>Le chiffre d'affaires et les locations s'affichent après avoir entré un code.</p><button class="btn pri" data-act="role">Entrer un code</button></div>`;
 }
 function installNote(){
-  if(!canAdmin()) return `<div class="empty">La carte du bar n'est pas encore installée. Demandez à l'administrateur de l'installer.</div>`;
-  return `<div class="empty"><p><b>La carte du bar n'est pas encore installée.</b></p>
-  <p>Elle contient vos ${CARTE.length} consommations avec leurs prix de vente.</p>
-  <button class="btn pri" data-act="install">Installer la carte</button></div>`;
+  if(!canAdmin()) return `<div class="empty">La carte n'est pas encore installée. Demandez à l'administrateur de l'installer.</div>`;
+  return `<div class="empty"><p><b>La carte de Casa Bella n'est pas encore installée.</b></p>
+  <p>Elle contient les ${CARTE.length} plats et boissons du menu avec leurs prix de vente.</p>
+  <button class="btn pri" data-act="install">Installer la carte Casa Bella</button></div>`;
 }
 
 function viewCaisse(){
   const ps = products();
   if(!ps.length) return installNote();
-  const cats = ["Tout", ...CATS.filter(c=>ps.some(p=>p.cat===c))];
+  const cats = ["Tout", ...CATS.filter(c=>ps.some(p=>p.cat===c)), ...[...new Set(ps.map(p=>p.cat))].filter(c=>!CATS.includes(c))];
   const shown = cat==="Tout" ? ps : ps.filter(p=>p.cat===cat);
   const inCart = {}; cart.forEach(l=>{ inCart[l.pid]=(inCart[l.pid]||0)+l.qty; });
   const tot = cartTotal(cart), n = cart.reduce((s,l)=>s+l.qty,0);
@@ -445,12 +487,13 @@ const fmtDur = ms => { const m = Math.round(ms/60000); return `${Math.floor(m/60
 const staffNames = () => [...new Set(shifts().sort((a,b)=>b.start-a.start).map(x=>x.name))];
 function serviceBar(){
   const op = openShifts();
-  return `<div class="svc">${op.map(x=>`<div class="svcrow"><span class="dot ok"></span><span class="main"><b>${esc(x.name)}</b> en service depuis ${fmtTime(x.start)}${new Date(x.start).toDateString()!==new Date().toDateString()?" (hier)":""}</span>
+  const plan = todayPlan();
+  return `<div class="svc">${plan?`<div class="note" style="margin:0">Aujourd'hui : ${plan}</div>`:""}${op.map(x=>`<div class="svcrow"><span class="dot ok"></span><span class="main"><b>${esc(x.name)}</b> en service depuis ${fmtTime(x.start)}${new Date(x.start).toDateString()!==new Date().toDateString()?" (hier)":""}</span>
     <button class="btn sm" data-shiftend="${x.id}">Fin de service</button></div>`).join("")}
     <button class="btn sm ghost" data-act="shiftstart">${op.length?"+ Autre personne":"Commencer mon service"}</button></div>`;
 }
 function showShiftStart(auto){
-  const names = staffNames();
+  const names = [...new Set([...team().filter(m=>planWindow(m, Date.now())).map(m=>m.name), ...staffNames(), ...team().map(m=>m.name)])];
   openModal(`<h2>${auto?"Qui commence son service ?":"Commencer un service"}</h2>
   <p style="color:var(--muted)">L'heure de début est enregistrée maintenant. Touchez « Fin de service » en partant.</p>
   ${names.length?`<div class="chips" style="flex-wrap:wrap">${names.map(n=>`<button class="chip" data-shiftname="${esc(n)}">${esc(n)}</button>`).join("")}</div>`:""}
@@ -488,6 +531,94 @@ function shiftSection(from, to){
   return h;
 }
 
+/* --- équipe, horaires prévus et heures supplémentaires --- */
+const OT_MIN = 15; // en dessous de 15 minutes de dépassement, rien n'est compté
+const JOURS_L = ["Dimanche","Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
+const team = () => (S.settings.main && S.settings.main.team) || TEAM_DEFAULT;
+const member = name => team().find(m => slug(m.name) === slug(name||""));
+const hmMin = t => { const [h,m] = String(t||"0:0").split(":").map(Number); return (h||0)*60 + (m||0); };
+const fmtHM = t => t==="00:00" ? "minuit" : t ? t.replace(/^0(\d)/,"$1").replace(":","h").replace(/h00$/,"h") : "";
+const planLabel = m => !m.days || !m.days.length || !m.start ? "Horaires à définir"
+  : `${m.days.length===7?"Tous les jours":m.days.length===6 && !m.days.includes(1)?"Du mardi au dimanche":[1,2,3,4,5,6,0].filter(d=>m.days.includes(d)).map(d=>JOURS[d]).join(" ")} · ${fmtHM(m.start)} à ${fmtHM(m.end)}`;
+function planWindow(m, ts){ // horaire prévu le jour où le service commence ; undefined = pas d'horaire fixe, null = jour de repos
+  if(!m || !m.days || !m.days.length || !m.start || !m.end) return undefined;
+  const d = new Date(ts); if(!m.days.includes(d.getDay())) return null;
+  const base = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const a = base + hmMin(m.start)*60000; let z = base + hmMin(m.end)*60000; if(z <= a) z += 86400000;
+  return [a, z];
+}
+function shiftOt(x){ // dépassement d'un service pointé par rapport à l'horaire prévu (ms)
+  if(x.otOff) return 0;
+  const w = planWindow(member(x.name), x.start); if(w === undefined) return 0;
+  const end = x.end || Date.now(), dur = Math.max(0, end - x.start);
+  const ot = w === null ? dur : dur - Math.max(0, Math.min(end, w[1]) - Math.max(x.start, w[0]));
+  return ot >= OT_MIN*60000 ? ot : 0;
+}
+const otManual = () => Object.entries(S.overtime).map(([id,x])=>({id,...x})).filter(x=>!x.deleted);
+function todayPlan(){
+  const now = Date.now();
+  return team().map(m=>({m, w:planWindow(m, now)})).filter(x=>x.w).map(x=>`${esc(x.m.name)} ${fmtHM(x.m.start)}–${fmtHM(x.m.end)}`).join(" · ");
+}
+function otSection(from, to){
+  const a = dayKey(from), z = dayKey(to);
+  const auto = shifts().filter(x=>x.day>=a && x.day<=z).map(x=>({x, ms:shiftOt(x), w:planWindow(member(x.name), x.start)})).filter(o=>o.ms>0 || o.x.otOff);
+  const man = otManual().filter(x=>x.day>=a && x.day<=z);
+  const per = {};
+  const add = (n, ms) => { const k = (member(n)||{}).name || n; per[k] = (per[k]||0) + ms; };
+  auto.forEach(o=>add(o.x.name, o.ms)); man.forEach(x=>add(x.name, (x.min||0)*60000));
+  let h = `<h3>Heures supplémentaires</h3>`;
+  h += `<div class="note">Comptées automatiquement quand une personne pointe en dehors de son horaire prévu (au-delà de ${OT_MIN} minutes), ou un jour de repos. On peut aussi en ajouter à la main.</div>`;
+  if(Object.keys(per).length){
+    h += `<div class="list">${Object.entries(per).sort((p,q)=>q[1]-p[1]).map(([n,ms])=>{ const r = (member(n)||{}).rate||0; const pay = Math.round(ms/3600000*r);
+      return `<div class="li"><div class="main"><b>${esc(n)}</b><small>${r?`${fcfa(r)} de l'heure`:"Tarif non renseigné"}</small></div><div class="right"><b class="num">${fmtDur(ms)}</b>${r?`<br><small class="num">${fcfa(pay)}</small>`:""}</div></div>`; }).join("")}</div>`;
+    const rows = [
+      ...auto.map(o=>({ts:o.x.start, html:`<button class="li" data-otshift="${o.x.id}"><div class="main"><b>${esc(o.x.name)}</b><small>${fmtDay(new Date(o.x.start))} · pointé ${fmtTime(o.x.start)} → ${o.x.end?fmtTime(o.x.end):"en cours"} · ${o.w===null?"jour de repos":`prévu ${fmtHM(member(o.x.name).start)}–${fmtHM(member(o.x.name).end)}`}</small></div>
+        <div class="right">${o.x.otOff?`<span class="pill out">Non comptées</span>`:`<b class="num">${fmtDur(o.ms)}</b>`}</div></button>`})),
+      ...man.map(x=>({ts:x.ts||parseDay(x.day).getTime(), html:`<button class="li" data-otedit="${x.id}"><div class="main"><b>${esc(x.name)}</b><small>${fmtDay(parseDay(x.day))} · ajoutées à la main${x.reason?" · "+esc(x.reason):""}${x.by?" · par "+esc(ROLE_NAMES[x.by]||x.by):""}</small></div><div class="right"><b class="num">${fmtDur((x.min||0)*60000)}</b></div></button>`}))
+    ].sort((p,q)=>q.ts-p.ts);
+    h += `<h3>Détail des heures supplémentaires</h3><div class="list">${rows.map(r=>r.html).join("")}</div>`;
+    if(canSupervise()) h += `<p class="note">Touchez une ligne pour ne pas la compter (ou la compter à nouveau), ou pour supprimer un ajout.</p>`;
+  } else h += `<div class="note">Aucune heure supplémentaire sur cette période.</div>`;
+  if(canCost()) h += `<button class="btn wide" data-act="addot">Ajouter des heures supplémentaires</button>`;
+  return h;
+}
+function showAddOt(){
+  const names = [...new Set([...team().map(m=>m.name), ...staffNames()])];
+  openModal(`<h2>Ajouter des heures supplémentaires</h2><div class="form">
+  ${names.length?`<div class="chips" style="flex-wrap:wrap">${names.map(n=>`<button class="chip" data-otname="${esc(n)}">${esc(n)}</button>`).join("")}</div>`:""}
+  <label class="f">Prénom<input id="otname" autocomplete="off"></label>
+  <label class="f">Date<input id="otday" type="date" value="${dayKey(new Date())}"></label>
+  <div class="two"><label class="f">Heures<input id="oth" type="number" inputmode="numeric" min="0" value="1"></label><label class="f">Minutes<input id="otm" type="number" inputmode="numeric" min="0" max="59" value="0"></label></div>
+  <label class="f">Motif<input id="otreason" placeholder="Ex. remplacement de Carmelia, inventaire…"></label>
+  <button class="btn pri" data-act="saveot">Enregistrer</button></div>`, {kind:"ot"});
+}
+function viewTeam(){
+  let h = `<h3>Équipe et horaires</h3><div class="note">Les horaires servent à calculer les heures supplémentaires. Le tarif de l'heure supplémentaire est facultatif.</div>
+  <div class="list">${team().map((m,i)=>`<button class="li" data-teamedit="${i}"><div class="main"><b>${esc(m.name)}</b><small>${esc(m.job||"")}${m.job?" · ":""}${esc(planLabel(m))}</small></div><div class="right num">${m.rate?fcfa(m.rate)+"/h sup.":""}</div></button>`).join("")}</div>
+  <div class="row wrap" style="margin-top:10px"><button class="btn" data-teamedit="new">Ajouter une personne</button></div>`;
+  return h;
+}
+function showTeamEdit(i){
+  const m = i==="new" ? {name:"", job:"", days:[2,3,4,5,6,0], start:"09:00", end:"17:00", rate:0} : team()[+i];
+  openModal(`<h2>${i==="new"?"Ajouter une personne":esc(m.name)}</h2><div class="form">
+  <label class="f">Prénom<input id="tmname" value="${esc(m.name)}"></label>
+  <label class="f">Poste<input id="tmjob" value="${esc(m.job||"")}" placeholder="Ex. Service du soir"></label>
+  <div class="f">Jours de travail<div class="chips" style="flex-wrap:wrap">${[2,3,4,5,6,0,1].map(d=>`<button class="chip" data-tmday="${d}" aria-pressed="${(m.days||[]).includes(d)}">${JOURS_L[d]}</button>`).join("")}</div></div>
+  <div class="two"><label class="f">Début<input id="tmstart" type="time" value="${esc(m.start||"")}"></label><label class="f">Fin<input id="tmend" type="time" value="${esc(m.end||"")}"></label></div>
+  <p class="note">Pour minuit, mettez 00:00. Sans jour coché, pas de calcul automatique (par exemple pour la superviseure).</p>
+  <label class="f">Tarif de l'heure supplémentaire (FCFA, facultatif)<input id="tmrate" type="number" inputmode="numeric" min="0" value="${m.rate||""}"></label>
+  <button class="btn pri" data-act="saveteam">Enregistrer</button>
+  ${i==="new"?"":`<button class="btn danger" data-act="delteam">Retirer de l'équipe</button>`}</div>`, {kind:"team", i});
+}
+function showBulkCost(){
+  const ps = products(); const groups = [...new Set(ps.map(p=>p.cat))];
+  openModal(`<h2>Prix d'achat</h2><p class="note">Prix payé au fournisseur pour une unité (bouteille, dose, plat). Laissez vide si vous ne savez pas. Rien n'est enregistré avant « Enregistrer ».</p>
+  ${groups.map(c=>`<h3>${esc(c)}</h3><div class="list">${ps.filter(p=>p.cat===c).map(p=>`<label class="li"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}${p.priceMax?" à "+fcfa(p.priceMax):""}</small></div>
+    <input data-bulkcost="${p.id}" type="number" inputmode="numeric" min="0" value="${p.cost||""}" placeholder="Achat" style="width:110px"></label>`).join("")}</div>`).join("")}
+  <div class="form" style="position:sticky;bottom:0;background:var(--surface);padding:10px 0"><button class="btn pri wide" data-act="savebulkcost">Enregistrer les prix d'achat</button></div>`, {kind:"bulkcost"});
+}
+function saveTeam(list){ write("set","settings","main",{...(S.settings.main||{}), team:list}); }
+
 function viewTables(){
   const tabs = Object.entries(S.tabs).map(([id,t])=>({id,...t})).sort((a,b)=>a.opened-b.opened);
   let h = `<h2>Commandes en cours</h2>`;
@@ -506,7 +637,7 @@ function viewStock(){
   let h = `<h2>Stock</h2>`;
   if(unknown) h += `<div class="note">Le stock de ${unknown} produit${unknown>1?"s":""} n'est pas encore compté. Touchez un produit pour faire l'inventaire ou enregistrer une livraison.</div>`;
   if(low.length) h += `<h3>À commander</h3><div class="list">${low.map(p=>`<button class="li" data-stk="${p.id}"><div class="main"><b>${esc(p.name)}</b><small>Seuil d'alerte : ${p.alert ?? 6}</small></div><span class="pill ${stockState(p)} num">${p.stock<=0?"Épuisé":p.stock+" restants"}</span></button>`).join("")}</div>`;
-  CATS.forEach(c=>{
+  [...CATS, ...[...new Set(ps.map(p=>p.cat))].filter(c=>!CATS.includes(c))].forEach(c=>{
     const g = ps.filter(p=>p.cat===c); if(!g.length) return;
     h += `<h3>${esc(c)}</h3><div class="list">${g.map(p=>{ const s=stockState(p);
       return `<button class="li" data-stk="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">${p.cost && canCost()?`Achat ${fcfa(p.cost)} · `:""}Vente ${fcfa(p.price)}</small></div>
@@ -671,9 +802,13 @@ function viewChiffres(){
     <div class="kpi big"><div class="l">Chiffre d'affaires</div><div class="v num">${fcfa(st.ca)}</div><div class="s num">${eur(st.ca)}</div></div>
     <div class="kpi"><div class="l">Tickets</div><div class="v num">${n}</div><div class="s num">Panier moyen ${fcfa(n?st.ca/n:0)}</div></div>
     <div class="kpi"><div class="l">Charges</div><div class="v num">${fcfa(st.charges)}</div><div class="s num">${eur(st.charges)}</div></div>`;
+  if(n){ const isDay = t => { const x = new Date(t.ts).getHours(); return x>=5 && x<17; };
+    const caJ = st.tks.filter(isDay).reduce((s,t)=>s+t.total,0), caS = st.ca - caJ;
+    h += `<div class="kpi"><div class="l">Service de jour (avant 17h)</div><div class="v num">${fcfa(caJ)}</div><div class="s num">${eur(caJ)}</div></div>
+    <div class="kpi"><div class="l">Service du soir (après 17h)</div><div class="v num">${fcfa(caS)}</div><div class="s num">${eur(caS)}</div></div>`; }
   if(st.costKnown){
     const marge = st.ca-st.cost, res = marge-st.charges;
-    h += `<div class="kpi"><div class="l">Marge sur boissons</div><div class="v num">${fcfa(marge)}</div><div class="s num">Achats ${fcfa(st.cost)} · ${st.ca?Math.round(marge/st.ca*100):0} %</div></div>
+    h += `<div class="kpi"><div class="l">Marge (plats et boissons)</div><div class="v num">${fcfa(marge)}</div><div class="s num">Achats ${fcfa(st.cost)} · ${st.ca?Math.round(marge/st.ca*100):0} %</div></div>
     <div class="kpi"><div class="l">Bénéfice</div><div class="v num ${res<0?"neg":"pos"}">${fcfa(res)}</div><div class="s num">${eur(res)}</div></div>`;
   }
   h += `</div>`;
@@ -690,7 +825,7 @@ function viewChiffres(){
     h += `<div class="chart">${barChart(bars)}</div>`;
   }
   if(st.top.length) h += `<h3>Ventes par produit</h3><div class="list">${st.top.map(p=>`<div class="li"><div class="main"><b>${esc(p.name)}</b><small class="num">${p.qty} vendu${p.qty>1?"s":""}</small></div><div class="right num">${fcfa(p.ca)}</div></div>`).join("")}</div>`;
-  if(canAdmin()){
+  if(canSupervise()){
     const a = dayKey(from), z = dayKey(to);
     const ev = Object.values(S.tickets).filter(t=>t.day>=a && t.day<=z && (t.cancelled || t.discount)).sort((x,y)=>y.ts-x.ts);
     if(ev.length){
@@ -701,6 +836,7 @@ function viewChiffres(){
     }
   }
   h += shiftSection(from, to);
+  h += otSection(from, to);
   if(n) h += `<h3>Tickets</h3><div class="list">${st.tks.slice().reverse().map(t=>`<button class="li" data-ticket="${t.id}"><div class="main"><b>N° ${esc(t.no)}${t.table?" · "+esc(t.table):""}</b><small>${period.mode==="jour"?"":fmtDay(new Date(t.ts))+" · "}${fmtTime(t.ts)} · ${esc(t.pay)}</small></div><div class="right num">${fcfa(t.total)}</div></button>`).join("")}</div>`;
   else h += `<div class="empty">Aucune vente sur cette période.</div>`;
   if(st.ch.length) h += `<h3>Charges de la période</h3><div class="list">${st.ch.map(c=>`<div class="li"><div class="main"><b>${esc(c.label)}</b><small>${fmtDay(parseDay(c.day))}</small></div><div class="right num">${fcfa(c.amount)}</div></div>`).join("")}</div>`;
@@ -719,9 +855,11 @@ function viewPlus(){
     <div class="form"><label class="f">${hasAdminPin()?"Changer le code administrateur":"Code administrateur (4 chiffres ou plus)"}<input id="newadmin" type="password" inputmode="numeric" autocomplete="off"></label>
     <button class="btn" data-act="setadmin">Enregistrer le code administrateur</button>
     <label class="f">Code gérante (prix d'achat, réductions, annulation de tickets, chiffre d'affaires ; ne change pas les prix de vente)<input id="newgest" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.gestPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
-    <div class="row wrap"><button class="btn" data-act="setgest">Enregistrer le code gérante</button>${s.gestPin?`<button class="btn danger" data-act="delgest">Supprimer ce droit</button>`:""}</div></div>
-    <h3>Mon bar</h3>
-    <div class="form"><label class="f">Nom affiché sur les tickets<input id="barname" value="${esc(s.barName||"")}" placeholder="Ex. Bar Le Palmier"></label>
+    <div class="row wrap"><button class="btn" data-act="setgest">Enregistrer le code gérante</button>${s.gestPin?`<button class="btn danger" data-act="delgest">Supprimer ce droit</button>`:""}</div>
+    <label class="f">Code superviseure (comme la gérante, et en plus : contrôle des annulations, réductions et heures supplémentaires)<input id="newsup" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.supPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
+    <div class="row wrap"><button class="btn" data-act="setsup">Enregistrer le code superviseure</button>${s.supPin?`<button class="btn danger" data-act="delsup">Supprimer ce droit</button>`:""}</div></div>
+    <h3>Mon établissement</h3>
+    <div class="form"><label class="f">Nom affiché sur les tickets<input id="barname" value="${esc(s.barName||"")}" placeholder="Ex. Casa Bella"></label>
     <label class="f">Phrase en bas du ticket<input id="footer" value="${esc(s.footer||"")}" placeholder="Merci de votre visite !"></label>
     <button class="btn" data-act="savebar">Enregistrer</button></div>
     <h3>Charges du mois</h3>
@@ -729,12 +867,15 @@ function viewPlus(){
     <button class="btn pri wide" data-act="addcharge">Ajouter une charge</button>
     ${ch.length?`<div class="list" style="margin-top:10px">${ch.map(c=>`<div class="li"><div class="main"><b>${esc(c.label)}</b><small>${fmtDay(parseDay(c.day))}</small></div><div class="right num">${fcfa(c.amount)}</div><button class="btn sm danger" data-delcharge="${c.id}" aria-label="Supprimer">✕</button></div>`).join("")}</div>`:""}
     <h3>Produits et prix</h3>
+    ${ps.length?`<button class="btn pri wide" style="margin-bottom:10px" data-act="bulkcost">Saisir tous les prix d'achat (${ps.filter(p=>!p.cost).length} à remplir)</button>`:""}
     ${ps.length?`<div class="list">${ps.map(p=>`<button class="li" data-edit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small>${esc(p.cat)}</small></div><div class="right num">${fcfa(p.price)}${p.priceMax?" à "+fcfa(p.priceMax):""}<br><small>${p.cost?"achat "+fcfa(p.cost):"achat ?"}</small></div></button>`).join("")}</div>`:installNote()}
-    <div class="row wrap" style="margin-top:10px"><button class="btn" data-act="newprod">Ajouter un produit</button></div>`;
-  } else if(role==="gest"){
-    h += `<h3>Prix d'achat</h3><div class="note">Ces prix sont confidentiels : seuls l'administrateur et la gérante les voient.</div>
+    <div class="row wrap" style="margin-top:10px"><button class="btn" data-act="newprod">Ajouter un produit</button>${ps.length?`<button class="btn" data-act="install">Mettre à jour la carte Casa Bella</button>`:""}</div>`;
+  } else if(role==="gest" || role==="sup"){
+    h += `<h3>Prix d'achat</h3><div class="note">Ces prix sont confidentiels : seuls l'administrateur, la superviseure et la gérante les voient.</div>
+    <button class="btn pri wide" style="margin-bottom:10px" data-act="bulkcost">Saisir tous les prix d'achat (${ps.filter(p=>!p.cost).length} à remplir)</button>
     <div class="list">${ps.map(p=>`<button class="li" data-costedit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}</small></div><div class="right num">${p.cost?"achat "+fcfa(p.cost):"achat ?"}</div></button>`).join("")}</div>`;
   }
+  if(canSupervise()) h += viewTeam();
   if(NATIVE) h += `<h3>${WINDOWS ? "Imprimante" : "Imprimante Bluetooth"}</h3>
   <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>`:"Aucune imprimante choisie."}</div>
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
@@ -774,7 +915,7 @@ function showCart(){
   <button class="btn ghost wide" data-act="clearcart">Vider la commande</button></div>`, {kind:"cart"});
 }
 function askPrice(p){
-  const opts = p.cat==="Vins" ? [5000,6000,7000,8000,10000] : [p.price, p.priceMax];
+  const opts = p.opts && p.opts.length ? p.opts : p.cat==="Vins" ? [5000,6000,7000,8000,10000] : [p.price, p.priceMax];
   openModal(`<h2>${esc(p.name)}</h2><p>Choisissez le prix :</p>
   <div class="cash">${opts.map(o=>`<button class="btn" data-pickprice="${o}"><span class="num">${fcfa(o)}</span></button>`).join("")}</div>
   <div class="form" style="margin-top:12px"><label class="f">Autre prix (FCFA)<input id="customprice" type="number" inputmode="numeric" min="0"></label>
@@ -821,7 +962,7 @@ function confirmPay(){
   const id = uid();
   const t = {no: nextTicketNo(day), day, ts: now.getTime(), items: st.items.map(l=>({pid:l.pid,name:l.name,price:l.price,cost:l.cost||0,qty:l.qty})),
     subtotal: st.subtotal, discount: st.discount||0, discountBy: st.discount ? role : null, discountReason: st.discount ? (($("#discreason")||{}).value||"").trim() || null : null,
-    total: st.total, pay: st.mode, received: recv, change: recv - st.total, table: st.tabId ? S.tabs[st.tabId].name : null, client: ($("#client").value||"").trim() || null};
+    total: st.total, pay: st.mode, received: recv, change: recv - st.total, table: st.tabId ? S.tabs[st.tabId].name : null, client: ($("#client").value||"").trim() || null, staff: openShifts().map(x=>x.name).join(", ") || null};
   write("set","tickets",id,t);
   decStock(t.items, -1);
   if(st.tabId){
@@ -858,7 +999,7 @@ function showTicket(id, fresh){
   openModal(`<div class="receipt">
     <div class="c t">${esc(barName().toUpperCase())}</div>
     <div class="c">Ticket N° ${esc(t.no)}</div>
-    <div class="c">${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} · ${fmtTime(t.ts)}${t.table?" · "+esc(t.table):""}</div>${t.client?`<div class="c">Client : ${esc(t.client)}</div>`:""}<hr>
+    <div class="c">${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} · ${fmtTime(t.ts)}${t.table?" · "+esc(t.table):""}</div>${t.client?`<div class="c">Client : ${esc(t.client)}</div>`:""}${t.staff?`<div class="c">Servi par : ${esc(t.staff)}</div>`:""}<hr>
     ${t.items.map(l=>`<div class="r"><span>${l.qty} × ${esc(l.name)}</span><span>${fcfa(l.price*l.qty)}</span></div>`).join("")}<hr>
     ${t.discount?`<div class="r"><span>Sous-total</span><span>${fcfa(t.subtotal)}</span></div><div class="r"><span>Réduction</span><span>−${fcfa(t.discount)}</span></div>`:""}
     <div class="r tt"><span>TOTAL</span><span>${fcfa(t.total)}</span></div>
@@ -916,10 +1057,10 @@ function showStockEdit(pid){
   <button class="btn" data-act="inventory">Enregistrer l'inventaire</button></div>`, {kind:"stock", pid});
 }
 function showProdEdit(pid){
-  const p = pid ? S.products[pid] : {name:"",cat:"Bières",price:0};
+  const p = pid ? S.products[pid] : {name:"",cat:"Bières locales",price:0};
   openModal(`<h2>${pid?"Modifier le produit":"Nouveau produit"}</h2>
   <div class="form"><label class="f">Nom<input id="pname" value="${esc(p.name)}"></label>
-  <label class="f">Catégorie<select id="pcat">${CATS.map(c=>`<option ${c===p.cat?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
+  <label class="f">Catégorie<select id="pcat">${[...CATS, ...(p.cat && !CATS.includes(p.cat) ? [p.cat] : [])].map(c=>`<option ${c===p.cat?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
   <div class="two"><label class="f">Prix de vente (F)<input id="pprice" type="number" inputmode="numeric" value="${p.price||""}"></label>
   <label class="f">Prix max si variable<input id="pmax" type="number" inputmode="numeric" value="${p.priceMax||""}"></label></div>
   <label class="f">Prix d'achat unitaire (F)<input id="pcost" type="number" inputmode="numeric" value="${p.cost||""}" placeholder="Pour calculer la marge"></label>
@@ -961,14 +1102,21 @@ function exportCSV(){
   const csv = "﻿" + rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\r\n");
   saveFile(`ventes-${dayKey(new Date())}.csv`, csv, "text/csv");
 }
-function installCarte(){
-  CARTE.forEach(([name,cat,price,priceMax],i)=>{
-    const id = name.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
-    if(S.products[id]) return;
-    const p = {name,cat,price,order:i}; if(priceMax) p.priceMax = priceMax;
-    write("set","products",id,p);
+const slug = name => name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+function installCarte(){ // ajoute la carte Casa Bella et met à jour les prix ; garde le stock, le seuil et les prix d'achat déjà saisis
+  let added = 0, changed = 0;
+  CARTE.forEach(([name,cat,price,o],i)=>{
+    o = o || {};
+    const id = (o.old && S.products[o.old]) ? o.old : slug(name);
+    const cur = S.products[id];
+    const p = {name, cat, price, order:i, priceMax: o.max || null, opts: o.opts || null, hidden:false};
+    if(!cur){ write("set","products",id,p); added++; }
+    else if(cur.name!==name || cur.cat!==cat || cur.price!==price || (cur.priceMax||null)!==p.priceMax || cur.hidden || JSON.stringify(cur.opts||null)!==JSON.stringify(p.opts)){ write("update","products",id,p); changed++; }
   });
-  toast("Carte installée."); render();
+  CARTE_OLD.forEach(id=>{ if(S.products[id] && !S.products[id].hidden) write("update","products",id,{hidden:true}); });
+  const m = S.settings.main || {};
+  if(!m.barName || m.barName==="Caisse du Bar") write("set","settings","main",{...m, barName:BAR_DEFAULT, footer: m.footer || "Casa Bella vous souhaite la bienvenue !"});
+  toast(added||changed ? `Carte Casa Bella : ${added} ajouté${added>1?"s":""}, ${changed} mis à jour.` : "La carte est déjà à jour."); render();
 }
 const num = id => { const v = $("#"+id).value; return v==="" ? null : Math.round(+v); };
 
@@ -991,6 +1139,14 @@ document.addEventListener("click", e=>{
     st.picks[i]=Math.max(0,Math.min(max, st.picks[i]+(d.spinc!==undefined?1:-1))); modalState.client=c; showSplit(st.id, st.picks); return;
   }
   if(d.shiftname!==undefined){ startShift(d.shiftname); return; }
+  if(d.otname!==undefined){ $("#otname").value = d.otname; document.querySelectorAll("[data-otname]").forEach(x=>x.setAttribute("aria-pressed", x===b)); return; }
+  if(d.tmday!==undefined){ b.setAttribute("aria-pressed", b.getAttribute("aria-pressed")!=="true"); return; }
+  if(d.teamedit!==undefined){ if(canSupervise()) showTeamEdit(d.teamedit); return; }
+  if(d.otshift){ if(!canSupervise()) return; const x=S.shifts[d.otshift]; write("update","shifts",d.otshift,{otOff:!x.otOff, editedBy:role, editedAt:Date.now()}); toast(x.otOff?"Heures supplémentaires comptées.":"Heures supplémentaires non comptées."); render(); return; }
+  if(d.otedit){ if(!canSupervise()) return; const x=S.overtime[d.otedit];
+    if(b.dataset.armed){ write("update","overtime",d.otedit,{deleted:true, editedBy:role, editedAt:Date.now()}); toast("Ajout supprimé."); render(); }
+    else { b.dataset.armed="1"; b.querySelector(".right").innerHTML=`<span class="pill out">Touchez encore pour supprimer</span>`; }
+    return; }
   if(d.shiftend){ const x=S.shifts[d.shiftend]; if(!x) return;
     if(b.dataset.armed){ const now=Date.now(); write("update","shifts",d.shiftend,{end:now}); toast(`Fin de service pour ${x.name} : ${fmtDur(now-x.start)}.`); render(); }
     else { b.dataset.armed="1"; b.textContent="Confirmer la fin"; setTimeout(()=>{ if(b.isConnected){ delete b.dataset.armed; b.textContent="Fin de service"; } }, 5000); }
@@ -1027,15 +1183,20 @@ document.addEventListener("click", e=>{
     case "role": if(role==="staff") showPin(); else if(hasAdminPin()) lock(); else { tab="plus"; render(); toast("Créez d'abord votre code administrateur."); } break;
     case "lock": lock(); break;
     case "unlock": { const h=hashPin($("#pin").value.trim()); const s=pins();
-      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast("Code incorrect."); $("#pin").value=""; return; }
+      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast("Code incorrect."); $("#pin").value=""; return; }
       unlocked = true; closeModal(); bumpIdle(); render(); toast(`Bienvenue, ${ROLE_NAMES[role]}.`); break; }
     case "setadmin": { if(!canAdmin()) return; const v=$("#newadmin").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
-      if(pins().gestPin===hashPin(v)){ toast("Choisissez un code différent du code gérante."); return; }
+      if(pins().gestPin===hashPin(v) || pins().supPin===hashPin(v)){ toast("Choisissez un code différent des codes gérante et superviseure."); return; }
       unlocked = true; write("set","settings","main",{...pins(), adminPin:hashPin(v)}); toast("Code administrateur enregistré. Notez-le bien."); render(); break; }
     case "setgest": { if(!canAdmin()) return; const v=$("#newgest").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
       if(!hasAdminPin()){ toast("Créez d'abord votre code administrateur."); return; }
-      if(pins().adminPin===hashPin(v)){ toast("Choisissez un code différent du vôtre."); return; }
+      if(pins().adminPin===hashPin(v) || pins().supPin===hashPin(v)){ toast("Choisissez un code différent du vôtre et de celui de la superviseure."); return; }
       write("set","settings","main",{...pins(), gestPin:hashPin(v)}); toast("Code gérante enregistré."); render(); break; }
+    case "setsup": { if(!canAdmin()) return; const v=$("#newsup").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
+      if(!hasAdminPin()){ toast("Créez d'abord votre code administrateur."); return; }
+      if(pins().adminPin===hashPin(v) || pins().gestPin===hashPin(v)){ toast("Choisissez un code différent du vôtre et de celui de la gérante."); return; }
+      write("set","settings","main",{...pins(), supPin:hashPin(v)}); toast("Code superviseure enregistré."); render(); break; }
+    case "delsup": { if(!canAdmin()) return; const n={...pins()}; delete n.supPin; write("set","settings","main",n); toast("Code superviseure supprimé."); render(); break; }
     case "delgest": { if(!canAdmin()) return; const n={...pins()}; delete n.gestPin; write("set","settings","main",n); toast("Code gérante supprimé."); render(); break; }
     case "savecost": { if(!canCost()) return; const c=num("ccost"); write("update","products",modalState.pid,{cost:c||null}); toast("Prix d'achat enregistré."); closeModal(); render(); break; }
     case "install": installCarte(); break;
@@ -1098,6 +1259,21 @@ document.addEventListener("click", e=>{
     case "savelcharge": { if(!canCost()) return; const label=$("#lclabel").value.trim(), amount=num("lcamount"), day=$("#lcday").value; if(!label||!amount||!day){ toast("Remplissez la nature, le montant et la date."); return; }
       write("set","charges",uid(),{label,amount,day,scope:"appart",appart:$("#lcapp").value||null}); toast("Charge ajoutée."); closeModal(); render(); break; }
     case "shiftstart": showShiftStart(false); break;
+    case "addot": if(canCost()) showAddOt(); break;
+    case "bulkcost": if(canCost()) showBulkCost(); break;
+    case "savebulkcost": { if(!canCost()) return; let n=0;
+      document.querySelectorAll("[data-bulkcost]").forEach(i=>{ const id=i.dataset.bulkcost, v=i.value===""?null:Math.max(0,Math.round(+i.value)); const cur=S.products[id]; if(cur && (cur.cost||null)!==(v||null)){ write("update","products",id,{cost:v||null}); n++; } });
+      toast(n ? `${n} prix d'achat enregistré${n>1?"s":""}.` : "Aucun changement."); closeModal(); render(); break; }
+    case "saveot": { if(!canCost()) return; const name=$("#otname").value.trim(), day=$("#otday").value, min=(+$("#oth").value||0)*60+(+$("#otm").value||0);
+      if(!name||!day||min<=0){ toast("Indiquez le prénom, la date et la durée."); return; }
+      write("set","overtime",uid(),{name, day, min, reason:$("#otreason").value.trim()||null, by:role, ts:Date.now()}); toast(`${fmtDur(min*60000)} ajoutées pour ${name}.`); closeModal(); render(); break; }
+    case "saveteam": { if(!canSupervise()) return; const name=$("#tmname").value.trim(); if(!name){ toast("Indiquez le prénom."); return; }
+      const days=[...document.querySelectorAll("[data-tmday]")].filter(x=>x.getAttribute("aria-pressed")==="true").map(x=>+x.dataset.tmday);
+      const m={name, job:$("#tmjob").value.trim(), days, start:$("#tmstart").value, end:$("#tmend").value, rate:Math.max(0,Math.round(+$("#tmrate").value||0))};
+      if(days.length && (!m.start||!m.end)){ toast("Indiquez l'heure de début et de fin."); return; }
+      const list=team().map(x=>({...x})); if(modalState.i==="new") list.push(m); else list[+modalState.i]=m;
+      saveTeam(list); toast("Équipe enregistrée."); closeModal(); render(); break; }
+    case "delteam": { if(!canSupervise()) return; if(b.dataset.armed){ const list=team().filter((_,j)=>j!==+modalState.i); saveTeam(list); toast("Retiré de l'équipe."); closeModal(); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour retirer"; } break; }
     case "shiftgo": startShift($("#shiftname").value); break;
     case "saveshift": { if(!canCost()) return; const name=$("#sename").value.trim(), day=$("#seday").value, a=$("#sestart").value, z=$("#seend").value;
       if(!name||!day||!a){ toast("Le prénom, la date et le début sont obligatoires."); return; }
