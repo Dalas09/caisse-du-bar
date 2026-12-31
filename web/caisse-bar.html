@@ -126,6 +126,9 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 .receipt .tt{font-weight:600;font-size:15px}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:30;max-width:90%;text-align:center}
 .cash{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.update{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 16px 8px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);color:var(--fg);font-weight:600}
+.update .btn{flex:none}
+@media (orientation: landscape) and (min-width: 900px){.app{max-width:1180px}} /* tablette en paysage : plus de produits par ligne */
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}.prod:active{transform:none}}
 </style>
 
@@ -133,8 +136,9 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
   <header class="top">
     <h1 class="brand" id="brand">Casa Bella</h1>
     <div class="hd-right"><button class="role" id="rolebtn" data-act="role">Serveur</button>
-    <div class="sync" id="sync"><span class="dot"></span><span>Chargement…</span></div></div>
+    <div class="sync" id="sync" data-act="syncinfo" style="cursor:pointer"><span class="dot"></span><span>Chargement…</span></div></div>
   </header>
+  <div id="update" class="update" hidden></div>
   <main id="view"></main>
   <nav class="tabs" id="tabs">
     <button data-tab="caisse"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M7 7V4h10v3M7 12h4M7 16h10"/></svg>Caisse</button>
@@ -152,7 +156,7 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 "use strict";
 const RATE = 655.957; // 1 € = 655,957 FCFA (parité fixe)
 const LS_KEY = "caisse-bar.v1";
-const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts","overtime"];
+const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts","overtime","printq","devices"]; // devices : appareils et leur dernier signe de vie // printq : tickets envoyés à l'imprimante du PC
 const CATS = ["Entrées","Plats africains","Accompagnements","Fast food","Braise","Bières locales","Boosters","Bières étrangères","Softs & eaux","Whisky & liqueurs","Vins rouges","Vins blancs"];
 const BAR_DEFAULT = "Casa Bella";
 
@@ -209,33 +213,140 @@ const TEAM_DEFAULT = [
   {name:"Serveuse Dalas 2", job:"Boîte de nuit Dalas (prénom et horaires à définir)", days:[], start:"", end:"", rate:0}
 ];
 
-/* ---------- application téléphone (impression Bluetooth) ---------- */
+/* ---------- application téléphone (impression Bluetooth ou USB) et programme Windows ---------- */
 const NATIVE = !!window.ReactNativeWebView;
 const WINDOWS = NATIVE && window.ReactNativeWebView.platform === "windows"; // programme Windows (Electron)
 const native = msg => { try{ window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }catch(e){} };
 function getPrinter(){ try{ return JSON.parse(localStorage.getItem("caisse-bar.printer")||"null"); }catch(e){ return null; } }
 function setPrinter(p){ try{ localStorage.setItem("caisse-bar.printer", JSON.stringify(p)); }catch(e){} }
+// Largeur du papier : 80 mm (Epson TM-T20III…) par défaut sur Windows, 58 mm sur téléphone (imprimantes Bluetooth, Q3 Pro).
+function getPaper(){ try{ const v = localStorage.getItem("caisse-bar.paper"); if(v==="58"||v==="80") return +v; }catch(e){} return WINDOWS ? 80 : 58; }
+// Imprimante de l'ordinateur : le téléphone envoie le ticket par la synchronisation, le PC (programme Windows) l'imprime.
+const PC_PRINTER = {address:"pc", name:"Imprimante de l'ordinateur (par internet)", kind:"pc"};
+const canPrint = () => NATIVE || !!syncCfg();
+const isPrintServer = () => { try{ return WINDOWS && localStorage.getItem("caisse-bar.printserver")==="1"; }catch(e){ return false; } };
+function showPrinterPicker(devices){
+  const list = [...devices];
+  if(!WINDOWS && syncCfg()) list.push(PC_PRINTER);
+  if(!list.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
+    : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p><p>Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis touchez de nouveau « Choisir l'imprimante ».</p>${SYNC_URL?`<p>Pour imprimer sur l'imprimante de l'ordinateur, reliez d'abord cet appareil au bar (Réglages, Synchronisation, code de liaison).</p>`:""}`); return; }
+  const sub = d => d.kind==="pc" ? "Le ticket sort sur l'ordinateur en quelques secondes. Il faut internet et la caisse ouverte sur l'ordinateur." : d.kind==="usb" ? "Câble USB" : d.kind==="bt" ? "Bluetooth · "+esc(d.address) : esc(d.address);
+  openModal(`<h2>Choisir l'imprimante</h2><div class="list">${list.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}" data-pkind="${esc(d.kind||"")}" data-pepson="${d.epson?1:""}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${sub(d)}</small></div></button>`).join("")}</div>${WINDOWS||!NATIVE?"":`<p class="note" style="margin-top:10px">Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis rouvrez cette liste.</p>`}`);
+}
+function pickPrinter(){ if(NATIVE) native({type:"listPrinters"}); else showPrinterPicker([]); }
 window.__fromNative = msg => {
-  if(msg.type==="printers"){
-    if(!msg.devices.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
-      : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p>`); return; }
-    openModal(`<h2>Choisir l'imprimante</h2><div class="list">${msg.devices.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${esc(d.address)}</small></div></button>`).join("")}</div>`);
-  }
-  else if(msg.type==="printed"){ toast("Ticket imprimé."); }
-  else if(msg.type==="error"){ toast(msg.message || "Impression impossible."); }
+  if(msg.type==="printers") showPrinterPicker(msg.devices || []);
+  else if(msg.type==="printed"){ if(msg.job) printJobResult(msg.job, true); else toast("Ticket imprimé."); }
+  else if(msg.type==="error"){ if(msg.job) printJobResult(msg.job, false, msg.detail || msg.message); toast(msg.message || "Impression impossible."); }
   else if(msg.type==="toast"){ toast(msg.message); }
 };
 window.addEventListener("message", e => { if(e.data && e.data.__fromNative) window.__fromNative(e.data.__fromNative); });
 function printTicket(t){
   const p = getPrinter();
-  if(!p){ toast("Choisissez d'abord l'imprimante."); native({type:"listPrinters"}); return; }
+  if(!p || (!NATIVE && p.kind!=="pc")){ toast("Choisissez d'abord l'imprimante."); pickPrinter(); return; }
   const d = new Date(t.ts);
-  native({type:"print", address:p.address, ticket:{
+  const data = {
     bar: barName(), no: t.no, date: `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`, time: fmtTime(t.ts),
     table: t.table||"", client: t.client||"", items: t.items.map(l=>({qty:l.qty, name:l.name, amount:fcfa(l.price*l.qty)})),
     subtotal: t.discount ? fcfa(t.subtotal) : "", discount: t.discount ? "-" + fcfa(t.discount) : "", total: fcfa(t.total), totalEur: eur(t.total).replace("€","EUR"), pay: t.pay, received: fcfa(t.received), change: t.pay==="Espèces" ? fcfa(t.change) : "",
-    cancelled: !!t.cancelled, footer: (S.settings.main||{}).footer || "Merci de votre visite !"}});
+    cancelled: !!t.cancelled, footer: (S.settings.main||{}).footer || "Merci de votre visite !"};
+  if(p.kind==="pc"){
+    if(!syncCfg()){ toast("Reliez d'abord cet appareil au bar (code de liaison)."); return; }
+    const jid = uid(); sentJobs[jid] = Date.now();
+    write("set","printq",jid,{ticket:data, ts:Date.now(), from:devName(), done:false});
+    toast(syncErr ? "Ticket gardé : il partira vers l'ordinateur au retour d'internet." : "Ticket envoyé à l'ordinateur…"); return;
+  }
+  native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:data});
   toast("Impression en cours…");
+}
+// Sur l'ordinateur « imprimante du bar » : imprime les tickets envoyés par les téléphones (moins de 30 minutes).
+// Un envoi n'est marqué « imprimé » qu'après la réponse de l'imprimante ; 3 essais au plus, puis « échec » visible sur l'appareil qui l'a envoyé.
+const printTries = {}, printBusy = {};
+let lastJobAt = 0;
+function jobTime(j){ const t = Date.parse(j.seenAt||""); return isNaN(t) ? (j.ts||0) : t; } // heure du serveur : ne dépend pas de l'horloge de la tablette
+function runPrintQueue(){
+  if(!isPrintServer()) return;
+  const p = getPrinter(); if(!p) return;
+  const now = Date.now();
+  Object.entries(S.printq).filter(([id,j]) => j && !j.done && !j.failed && j.ticket && !printBusy[id] && Math.abs(now - jobTime(j)) < 30*60*1000).sort((a,b)=>jobTime(a[1])-jobTime(b[1])).forEach(([id,j]) => {
+    printBusy[id] = Date.now(); lastJobAt = Date.now();
+    native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:j.ticket, job:id});
+  });
+}
+function printJobResult(id, ok, why){
+  delete printBusy[id];
+  if(!S.printq[id]) return;
+  if(ok){ write("update","printq",id,{done:true, doneAt:Date.now(), by:devName()}); return; }
+  printTries[id] = (printTries[id]||0) + 1;
+  if(printTries[id] >= 3) write("update","printq",id,{failed:true, error:why||"Impression impossible", by:devName()});
+  else setTimeout(runPrintQueue, 5000);
+}
+setInterval(()=>{ const t = Date.now(); Object.keys(printBusy).forEach(id => { if(t - printBusy[id] > 60000) printJobResult(id, false, "Pas de réponse de l'imprimante"); }); }, 15000);
+// Sur la tablette ou le téléphone : dire si l'ordinateur a imprimé le ticket envoyé.
+const sentJobs = {};
+function watchSentJobs(){
+  Object.keys(sentJobs).forEach(id => {
+    const j = S.printq[id], age = Date.now() - sentJobs[id];
+    if(j && j.done){ delete sentJobs[id]; toast("Ticket imprimé sur l'ordinateur."); }
+    else if(j && j.failed){ delete sentJobs[id]; toast(`L'ordinateur n'a pas pu imprimer : ${j.error||"erreur"}.`); }
+    else if(age > 45000){ delete sentJobs[id]; openModal(`<h2>Ticket pas encore imprimé</h2><p>L'ordinateur n'a pas répondu. Vérifiez sur l'ordinateur :</p><ul><li>la caisse est ouverte (version 1.0.15 ou plus) ;</li><li>dans Réglages, il est dans la liste « Appareils » avec le même code de liaison ;</li><li>la case « Imprimer ici les tickets envoyés par les téléphones » est cochée et l'Epson est choisie ;</li><li>internet marche sur l'ordinateur et sur cet appareil.</li></ul><p>Le ticket sortira dès que l'ordinateur sera prêt (pendant 30 minutes).</p>`); }
+  });
+}
+setInterval(()=>{ if(Object.keys(sentJobs).length){ syncPull(); setTimeout(watchSentJobs, 1500); } }, 5000);
+
+/* ---------- nouvelle version de l'application (Android et Windows) ---------- */
+const APP_VERSION = ""; // injecté à la construction (build-html.js, 1.0.N) ; vide = pas de vérification
+const RELEASES = "https://api.github.com/repos/Dalas09/caisse-du-bar/releases/latest";
+const verNum = v => String(v||"").replace(/^v/,"").split(".").map(Number).reduce((a,n)=>a*1000+(n||0),0);
+let updateUrl = "";
+async function checkUpdate(){
+  if(!NATIVE || !APP_VERSION) return;
+  try{
+    const r = await fetch(RELEASES, {headers:{Accept:"application/vnd.github+json"}}); if(!r.ok) return;
+    const rel = await r.json(), file = WINDOWS ? "caisse-du-bar-installation.exe" : "caisse-du-bar.apk";
+    const asset = (rel.assets||[]).find(a => a.name === file);
+    if(!asset || verNum(rel.tag_name) <= verNum(APP_VERSION)) return;
+    updateUrl = asset.browser_download_url;
+    const el = $("#update"); el.hidden = false;
+    el.innerHTML = `<span>Nouvelle version ${esc(String(rel.tag_name).replace(/^v/,""))} disponible</span><button class="btn pri" data-act="getupdate">Mettre à jour</button>`;
+  }catch(e){}
+}
+function showUpdateHelp(){
+  native({type:"openUrl", url:updateUrl});
+  openModal(`<h2>Mettre à jour</h2><p>Le téléchargement s'ouvre. ${WINDOWS
+    ? "Quand il est fini, ouvrez le fichier <b>caisse-du-bar-installation.exe</b>. Si Windows affiche un avertissement, cliquez sur « Informations complémentaires », puis « Exécuter quand même »."
+    : "Quand il est fini, ouvrez le fichier <b>caisse-du-bar.apk</b> et touchez « Mettre à jour » (autorisez l'installation si on vous le demande)."} Vos ventes et vos réglages sont gardés.</p>`);
+}
+
+/* ---------- appareils : qui est en ligne (administrateur et superviseure) ---------- */
+const DEVID_LS = "caisse-bar.devid", DEVNAME_LS = "caisse-bar.devname";
+function devId(){ let id = lsGet(DEVID_LS, ""); if(!id){ id = uid(); lsSet(DEVID_LS, id); } return id; }
+function devDefaultName(){ if(WINDOWS) return "Ordinateur"; const m = /Android [\d.]+; ([^;)]+?)(?: Build|\))/.exec(navigator.userAgent); return m ? m[1].trim() : "Téléphone"; }
+const devName = () => lsGet(DEVNAME_LS, "") || devDefaultName();
+function heartbeat(){ // signe de vie toutes les minutes ; les autres appareils en déduisent s'il est en ligne
+  if(db || !syncCfg()) return;
+  write("set","devices",devId(),{name:devName(), kind:WINDOWS?"pc":NATIVE?"android":"web", version:APP_VERSION||"", pending:syncQ.length, role, printServer:isPrintServer(), ts:Date.now()});
+}
+const agoTxt = ms => { const m = Math.round(ms/60000); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.floor(m/60)} h ${pad(m%60)}` : `il y a ${Math.floor(m/1440)} j`; };
+function viewDevices(){
+  if(db || !SYNC_URL) return "";
+  if(!syncCfg()) return `<h3>Appareils</h3><div class="note warn">${WINDOWS?"Cet ordinateur":"Cet appareil"} n'est pas relié au bar : il n'apparaît pas sur les autres appareils. Plus bas, dans « Synchronisation entre appareils », entrez le code de liaison d'un appareil déjà relié.</div>`;
+  const me = devId(), now = Date.now();
+  const list = Object.entries(S.devices).filter(([,d])=>d).map(([id,d]) => {
+    const seen = id === me ? (lsGet(SYNCOK_LS, 0) || 0) : (Date.parse(d.seenAt||"") || d.ts || 0);
+    return {id, d, seen, on: now - seen < 3*60*1000};
+  }).sort((a,b)=> (b.on-a.on) || (b.seen-a.seen));
+  return `<h3>Appareils</h3><div class="note">Code de liaison : <b class="num">${esc(syncCfg().bar.slice(0,5))}…</b> (il doit être le même partout). En ligne = signe de vie depuis moins de 3 minutes. Un appareil hors ligne garde ses ventes et les envoie au retour d'internet.</div>
+  <div class="list">${list.map(({id,d,seen,on})=>`<div class="li"><div class="main"><b><span class="dot ${on?"ok":""}" style="display:inline-block;margin-right:6px;${on?"":"background:var(--bad)"}"></span>${esc(d.name||"Appareil")}${id===me?" (cet appareil)":""}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}${d.version?" · version "+esc(d.version):""}${d.printServer?" · imprime les tickets":""}${d.pending?` · ${d.pending} en attente`:""}</small></div><div class="right">${on?"En ligne":"Hors ligne"}<br><small>${seen?agoTxt(now-seen):"jamais"}</small></div></div>`).join("") || `<div class="note">Aucun appareil pour l'instant.</div>`}</div>`;
+}
+function showSyncInfo(){
+  const c = syncCfg(); if(!c) return;
+  const ok = lsGet(SYNCOK_LS, 0);
+  const why = !syncErr ? "La synchronisation marche." : navigator.onLine === false ? "Cet appareil n'a pas internet (Wi-Fi ou données mobiles coupés)."
+    : /HTTP (401|403|404|5\d\d)/.test(syncErrWhy) ? "Internet marche, mais le service en ligne de la caisse ne répond pas (il est peut-être en pause). Prévenez l'administrateur." : "Internet est lent ou coupé, ou le service en ligne ne répond pas.";
+  openModal(`<h2>Synchronisation</h2><p>${why}</p><p>${syncQ.length?`<b>${syncQ.length}</b> modification(s) attendent d'être envoyées. Elles restent dans l'appareil et partiront toutes seules dès que la connexion revient : rien n'est perdu.`:"Tout est envoyé."}</p>
+  <p style="color:var(--muted)">Dernière synchronisation réussie : ${ok?agoTxt(Date.now()-ok):"jamais"}${syncErr&&syncErrWhy?` · erreur : ${esc(syncErrWhy)}`:""}</p>
+  <button class="btn pri wide" data-act="syncnow">Réessayer maintenant</button>`);
 }
 
 /* ---------- utilitaires ---------- */
@@ -277,7 +388,7 @@ let idleT;
 function bumpIdle(){ clearTimeout(idleT); idleT = setTimeout(lock, 10*60*1000); }
 
 /* ---------- données : cache local + base partagée ---------- */
-const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{}, overtime:{} };
+const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{}, overtime:{}, printq:{}, devices:{} };
 let queue = [];            // écritures en attente (hors ligne)
 let db = null, online = false, loaded = false;
 
@@ -334,7 +445,8 @@ const SYNC_LS = "caisse-bar.sync", SYNCQ_LS = "caisse-bar.syncq", SYNCLAST_LS = 
 const lsGet = (k, d) => { try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } };
 const lsSet = (k, v) => { try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
 function syncCfg(){ const c = lsGet(SYNC_LS, null); return c && c.bar && SYNC_URL ? c : null; }
-let syncQ = lsGet(SYNCQ_LS, []), syncErr = false, syncBusy = false;
+let syncQ = lsGet(SYNCQ_LS, []), syncErr = false, syncBusy = false, syncErrWhy = "";
+const SYNCOK_LS = "caisse-bar.syncok";
 function syncEnqueue(coll, id, deleted){
   if(db || !syncCfg()) return;
   syncQ = syncQ.filter(x => !(x.coll === coll && x.id === id));
@@ -355,13 +467,13 @@ async function syncFlush(){
       syncQ = syncQ.slice(batch.length); lsSet(SYNCQ_LS, syncQ);
     }
     syncErr = false;
-  }catch(e){ syncErr = true; }
+  }catch(e){ syncErr = true; syncErrWhy = String(e && e.message || e); }
   syncBusy = false; setSync();
 }
 async function syncPull(){
-  const c = syncCfg(); if(!c || document.hidden) return;
+  const c = syncCfg(); if(!c || (document.hidden && !isPrintServer())) return;
   try{
-    let since = lsGet(SYNCLAST_LS, "1970-01-01T00:00:00Z"), changed = false, more = true;
+    let since = lsGet(SYNCLAST_LS, "1970-01-01T00:00:00Z"), changed = false, devChanged = false, more = true;
     // marge d'une minute : une ligne validée en retard n'est pas perdue (réappliquer est sans effet)
     let from = new Date(new Date(since).getTime() - 60000).toISOString();
     while(more){
@@ -370,14 +482,17 @@ async function syncPull(){
       const rows = await r.json();
       rows.forEach(row => {
         if(!S[row.coll] || syncQ.some(x => x.coll === row.coll && x.id === row.id)) return;
-        if(row.deleted) delete S[row.coll][row.id]; else S[row.coll][row.id] = row.data;
-        changed = true; if(row.updated_at > since) since = row.updated_at;
+        if(row.deleted) delete S[row.coll][row.id];
+        else S[row.coll][row.id] = (row.coll === "devices" || row.coll === "printq") ? {...row.data, seenAt: row.updated_at} : row.data; // heure du serveur : ne dépend pas de l'horloge de l'appareil
+        if(row.coll === "devices") devChanged = true; else changed = true;
+        if(row.updated_at > since) since = row.updated_at;
       });
       more = rows.length === 1000; if(more) from = rows[rows.length-1].updated_at;
     }
-    lsSet(SYNCLAST_LS, since); syncErr = false;
-    if(changed){ saveLocal(); render(); }
-  }catch(e){ syncErr = true; }
+    lsSet(SYNCLAST_LS, since); syncErr = false; lsSet(SYNCOK_LS, Date.now());
+    if(changed){ saveLocal(); render(); runPrintQueue(); }
+    else if(devChanged){ saveLocal(); if(tab==="plus" && canSupervise() && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) render(); }
+  }catch(e){ syncErr = true; syncErrWhy = String(e && e.message || e); }
   setSync();
 }
 function newBarKey(){ const a = new Uint8Array(15); crypto.getRandomValues(a); return Array.from(a, b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("").replace(/(.{5})(?=.)/g, "$1-"); }
@@ -387,7 +502,7 @@ function setSync(){
   const el = $("#sync");
   let cls="", txt;
   const sc = syncCfg();
-  if(!db && sc){ cls = syncQ.length || syncErr ? "off" : "ok"; txt = syncErr ? "Hors ligne" + (syncQ.length?` · ${syncQ.length} en attente`:"") : syncQ.length ? `${syncQ.length} à envoyer` : "Synchronisé"; }
+  if(!db && sc){ cls = syncQ.length || syncErr ? "off" : "ok"; txt = syncErr ? (navigator.onLine === false ? "Pas d'internet" : "Serveur injoignable") + (syncQ.length?` · ${syncQ.length} en attente`:"") : syncQ.length ? `${syncQ.length} à envoyer` : "Synchronisé"; }
   else if(!db){ cls="off"; txt=WINDOWS ? "Sur cet ordinateur" : "Sur ce téléphone"; }
   else if(queue.length){ cls="off"; txt=`${queue.length} en attente`; }
   else { cls="ok"; txt="Enregistré"; }
@@ -775,7 +890,7 @@ function showLoc(id){
   <div class="li"><div class="main">Payé (${esc(l.pay||"")})</div><div class="right num">${fcfa(l.paid||0)}</div></div></div>
   <div class="form" style="margin-top:12px">
   ${l.paid<l.total?`<button class="btn pri wide" data-act="locpaid">Marquer comme payée (reste ${fcfa(l.total-(l.paid||0))})</button>`:""}
-  ${NATIVE?`<button class="btn wide" data-act="locprint">Imprimer le reçu</button>`:""}
+  ${canPrint()?`<button class="btn wide" data-act="locprint">Imprimer le reçu</button>`:""}
   <button class="btn wide" data-act="locedit">Modifier</button>
   ${canCost()?`<button class="btn danger wide" data-act="loccancel">Annuler cette location</button>`:""}</div>`, {kind:"locview", id});
 }
@@ -847,7 +962,8 @@ function viewPlus(){
   const ps = products(); const s = S.settings.main || {};
   const m = new Date(); const mk = dayKey(new Date(m.getFullYear(),m.getMonth(),1));
   const ch = Object.entries(S.charges).map(([id,c])=>({id,...c})).filter(c=>c.day>=mk && c.scope!=="appart").sort((a,b)=>b.day.localeCompare(a.day));
-  let h = `<h2>Réglages</h2>`;
+  let h = `<h2>Réglages</h2>${NATIVE?`<p class="note" style="margin-top:-6px">${esc(devName())}${APP_VERSION?` · version ${esc(APP_VERSION)}`:""}</p>`:""}`;
+  if(canSupervise()) h += viewDevices(); // en haut : l'administrateur et la superviseure voient tout de suite les postes hors ligne
   if(role==="staff") h += `<div class="note">Vous êtes en mode Serveur. Les prix, les charges et le chiffre d'affaires sont réservés. <button class="btn sm" data-act="role">Entrer un code</button></div>`;
   if(canAdmin()){
     if(!hasAdminPin()) h += `<div class="note warn"><b>Créez votre code administrateur.</b> Sans code, tout le monde peut changer les prix et voir le chiffre d'affaires.</div>`;
@@ -875,20 +991,25 @@ function viewPlus(){
     <button class="btn pri wide" style="margin-bottom:10px" data-act="bulkcost">Saisir tous les prix d'achat (${ps.filter(p=>!p.cost).length} à remplir)</button>
     <div class="list">${ps.map(p=>`<button class="li" data-costedit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}</small></div><div class="right num">${p.cost?"achat "+fcfa(p.cost):"achat ?"}</div></button>`).join("")}</div>`;
   }
+  if(syncCfg()) h += `<h3>Nom de cet appareil</h3><div class="row"><input id="devname" value="${esc(devName())}" maxlength="40" placeholder="Ex. Tablette bar, Xiaomi Maelle"><button class="btn" data-act="savedevname">Enregistrer</button></div>`;
   if(canSupervise()) h += viewTeam();
-  if(NATIVE) h += `<h3>${WINDOWS ? "Imprimante" : "Imprimante Bluetooth"}</h3>
-  <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>`:"Aucune imprimante choisie."}</div>
+  if(canPrint()) h += `<h3>Imprimante</h3>
+  <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>${getPrinter().kind==="usb"?" (câble USB)":""}`:"Aucune imprimante choisie."}</div>
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
+  <label class="f" style="margin-top:10px">Largeur du papier<select id="paper"><option value="80" ${getPaper()===80?"selected":""}>80 mm (grande imprimante, Epson TM-T20III)</option><option value="58" ${getPaper()===58?"selected":""}>58 mm (petite imprimante)</option></select></label>
+  ${WINDOWS?`<label class="row" style="margin-top:10px;gap:8px"><input id="printserver" type="checkbox" style="width:auto" ${isPrintServer()?"checked":""} ${syncCfg()?"":"disabled"}> Imprimer ici les tickets envoyés par les téléphones et la tablette</label>
+  <div class="note">${syncCfg()?`Laissez la caisse ouverte sur cet ordinateur. Sur les téléphones, choisissez « Imprimante de l'ordinateur ».${isPrintServer()?(()=>{ const js=Object.values(S.printq).filter(j=>j&&j.ticket); const last=js.sort((a,b)=>jobTime(b)-jobTime(a))[0]; return `<br>Tickets reçus aujourd'hui : <b>${js.filter(j=>jobTime(j)>parseDay(dayKey(new Date())).getTime()).length}</b>${last?` · dernier ${agoTxt(Date.now()-jobTime(last))}, ${last.done?"imprimé":last.failed?"échec : "+esc(last.error||""):"en attente"}`:""}${getPrinter()?"":"<br><b>Choisissez l'imprimante ci-dessus.</b>"}`; })():""}`:"Reliez d'abord cet ordinateur au bar (Synchronisation, code de liaison) pour recevoir les tickets des téléphones."}</div>`:""}
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
   if(!db && SYNC_URL && canAdmin()){
     const c = syncCfg();
-    h += `<h3>Synchronisation entre téléphones</h3>` + (c
-      ? `<div class="note">Ce téléphone est relié au bar. Code de liaison : <b class="num" style="font-family:var(--f-mono)">${esc(c.bar)}</b><br>Entrez ce code sur votre propre téléphone pour suivre les ventes à distance.</div>
-         <button class="btn ghost" data-act="syncoff">Délier ce téléphone</button>`
-      : `<div class="note">Reliez le téléphone de caisse et votre téléphone pour voir les ventes à distance. Il faut internet de temps en temps ; sans internet, la caisse continue de marcher et envoie les ventes plus tard.</div>
-         <div class="form"><button class="btn pri" data-act="syncnew">Relier ce téléphone (téléphone de caisse)</button>
-         <label class="f">Ou entrez le code de liaison du téléphone de caisse<input id="barkey" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX"></label>
-         <button class="btn" data-act="syncjoin">Rejoindre</button></div>`);
+    const ici = WINDOWS ? "cet ordinateur" : "cet appareil";
+    h += `<h3>Synchronisation entre appareils</h3>` + (c
+      ? `<div class="note">${WINDOWS?"Cet ordinateur":"Cet appareil"} est relié au bar. Code de liaison : <b class="num" style="font-family:var(--f-mono)">${esc(c.bar)}</b><br>Tous vos appareils doivent avoir <b>exactement ce même code</b>. Sinon, ils ne se voient pas.</div>
+         <button class="btn ghost" data-act="syncoff">Délier ${ici}</button>`
+      : `<div class="note">Reliez tous vos appareils avec le même code de liaison pour partager les ventes et le stock. Il faut internet de temps en temps ; sans internet, la caisse continue de marcher et envoie les ventes plus tard.</div>
+         <div class="form"><label class="f">Si un autre appareil est déjà relié, entrez son code de liaison (Réglages de cet appareil)<input id="barkey" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX"></label>
+         <button class="btn pri" data-act="syncjoin">Rejoindre le bar</button>
+         <button class="btn ghost" data-act="syncnew">Aucun appareil n'est relié : créer un nouveau code</button></div>`);
   }
   if(canAdmin()) h += `<h3>Sauvegarde</h3><div class="row wrap"><button class="btn" data-act="export">Exporter les ventes (tableur)</button></div>`;
   if(role!=="staff" && hasAdminPin()) h += `<button class="btn ghost wide" style="margin-top:16px" data-act="lock">Verrouiller (mode Serveur)</button>`;
@@ -975,7 +1096,7 @@ function confirmPay(){
   }
   else cart = [];
   render(); showTicket(id, true);
-  if(NATIVE){ try{ if(localStorage.getItem("caisse-bar.autoprint")==="1") printTicket(t); }catch(e){} }
+  if(canPrint()){ try{ if(localStorage.getItem("caisse-bar.autoprint")==="1") printTicket(t); }catch(e){} }
 }
 function decStock(items, sign){
   const by = {}; items.forEach(l=>{ by[l.pid]=(by[l.pid]||0)+l.qty; });
@@ -1010,7 +1131,7 @@ function showTicket(id, fresh){
     <hr><div class="c">${esc(s.footer || "Merci de votre visite !")}</div>
   </div>
   <div class="form">
-    ${NATIVE?`<button class="btn ${fresh?"":"pri "}wide" data-printticket="${id}">Imprimer le ticket</button>`:""}
+    ${canPrint()?`<button class="btn ${fresh?"":"pri "}wide" data-printticket="${id}">Imprimer le ticket</button>`:""}
     ${fresh?`<button class="btn pri wide" data-act="close">Nouvelle vente</button>`:""}
     <div class="row"><button class="btn wide" data-copyticket="${id}">Copier le ticket</button><button class="btn wide" data-saveticket="${id}">Enregistrer</button></div>
     ${!fresh && !t.cancelled && canCost()?`<input id="cancelreason" placeholder="Motif de l'annulation (obligatoire)"><button class="btn danger wide" data-cancelticket="${id}">Annuler ce ticket</button>`:""}
@@ -1121,7 +1242,7 @@ function installCarte(){ // ajoute la carte Casa Bella et met à jour les prix ;
 const num = id => { const v = $("#"+id).value; return v==="" ? null : Math.round(+v); };
 
 document.addEventListener("click", e=>{
-  const b = e.target.closest("button, [data-scrim]"); if(!b) return;
+  const b = e.target.closest("button, [data-scrim], #sync"); if(!b) return;
   if(b.hasAttribute("data-scrim")){ if(e.target===b) closeModal(); return; }
   const d = b.dataset;
   if(d.tab){ tab=d.tab; try{history.replaceState(null,"","#"+tab);}catch(_){} closeModal(); render(); $("#view").scrollTop=0; return; }
@@ -1162,7 +1283,7 @@ document.addEventListener("click", e=>{
   if(d.ticket){ showTicket(d.ticket,false); return; }
   if(d.copyticket){ copyText(ticketText(S.tickets[d.copyticket])); return; }
   if(d.printticket){ printTicket(S.tickets[d.printticket]); return; }
-  if(d.printer){ setPrinter({address:d.printer, name:d.pname}); toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
+  if(d.printer){ setPrinter({address:d.printer, name:d.pname, kind:d.pkind||""}); if(d.pkind==="pc"){ toast("Les tickets seront imprimés sur l'ordinateur."); closeModal(); render(); return; } if(d.pkind==="usb" || d.pepson || /epson|tm-t/i.test(d.pname||"")){ try{ localStorage.setItem("caisse-bar.paper","80"); }catch(_){} } toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
   if(d.saveticket){ const t=S.tickets[d.saveticket]; saveFile(`ticket-${t.no}.txt`, ticketText(t), "text/plain"); return; }
   if(d.cancelticket){ if(!canCost()) return;
     const reason = ($("#cancelreason").value||"").trim(); if(!reason){ toast("Indiquez le motif de l'annulation."); return; }
@@ -1183,7 +1304,7 @@ document.addEventListener("click", e=>{
     case "role": if(role==="staff") showPin(); else if(hasAdminPin()) lock(); else { tab="plus"; render(); toast("Créez d'abord votre code administrateur."); } break;
     case "lock": lock(); break;
     case "unlock": { const h=hashPin($("#pin").value.trim()); const s=pins();
-      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast("Code incorrect."); $("#pin").value=""; return; }
+      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast(!syncCfg() && SYNC_URL ? "Code incorrect. Si le code a été changé sur un autre appareil, reliez d'abord celui-ci au bar." : "Code incorrect."); $("#pin").value=""; return; }
       unlocked = true; closeModal(); bumpIdle(); render(); toast(`Bienvenue, ${ROLE_NAMES[role]}.`); break; }
     case "setadmin": { if(!canAdmin()) return; const v=$("#newadmin").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
       if(pins().gestPin===hashPin(v) || pins().supPin===hashPin(v)){ toast("Choisissez un code différent des codes gérante et superviseure."); return; }
@@ -1233,11 +1354,11 @@ document.addEventListener("click", e=>{
       write("set","charges",uid(),{label,amount,day}); toast("Charge ajoutée."); closeModal(); render(); break; }
     case "newprod": if(!canAdmin()) return; showProdEdit(null); break;
     case "export": if(!canAdmin()) return; exportCSV(); break;
-    case "syncnew": { if(!canAdmin()) return; lsSet(SYNC_LS, {bar:newBarKey()}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncStartAll(); toast("Téléphone relié."); render(); break; }
+    case "syncnew": { if(!canAdmin()) return; if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Attention : un nouveau code crée un bar séparé. Touchez encore si aucun autre appareil n'est relié."; return; } lsSet(SYNC_LS, {bar:newBarKey()}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncStartAll(); toast(WINDOWS ? "Ordinateur relié." : "Appareil relié."); render(); break; }
     case "syncjoin": { if(!canAdmin()) return; const k=($("#barkey").value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/(.{5})(?=.)/g,"$1-"); if(k.length<17){ toast("Le code de liaison a 15 caractères."); return; }
       lsSet(SYNC_LS, {bar:k}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncQ=[]; lsSet(SYNCQ_LS, syncQ); toast("Récupération des ventes…");
-      syncPull().then(()=>{ toast(syncErr ? "Connexion impossible. Vérifiez internet et le code." : "Téléphone relié. Les ventes s'affichent."); render(); }); break; }
-    case "syncoff": { if(!canAdmin()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Téléphone délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
+      syncPull().then(()=>{ toast(syncErr ? "Connexion impossible. Vérifiez internet et le code." : (WINDOWS ? "Ordinateur relié." : "Appareil relié.") + " Les ventes s'affichent."); heartbeat(); render(); }); break; }
+    case "syncoff": { if(!canAdmin()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Appareil délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
     case "newappart": if(!canAdmin()) return; showAppartEdit(null); break;
     case "saveappart": { if(!canAdmin()) return; const name=$("#aname").value.trim(), price=num("aprice"); if(!name||!price){ toast("Le nom et le prix de la nuit sont obligatoires."); return; }
       const data={name, dayPrice:price, weekDisc:Math.min(100,num("aweek")||0), monthDisc:Math.min(100,num("amonth")||0)};
@@ -1281,11 +1402,16 @@ document.addEventListener("click", e=>{
       const start=at(a); let end=z?at(z):null; if(end!=null && end<=start) end=at(z,1);
       write("update","shifts",modalState.id,{name,start,end,day,editedBy:role,editedAt:Date.now()}); toast("Service corrigé."); closeModal(); render(); break; }
     case "delshift": { if(!canCost()) return; if(b.dataset.armed){ write("update","shifts",modalState.id,{deleted:true,editedBy:role,editedAt:Date.now()}); toast("Service supprimé."); closeModal(); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour supprimer"; } break; }
-    case "pickprinter": native({type:"listPrinters"}); break;
+    case "pickprinter": pickPrinter(); break;
+    case "getupdate": showUpdateHelp(); break;
+    case "syncinfo": showSyncInfo(); break;
+    case "syncnow": closeModal(); syncFlush().then(syncPull).then(()=>toast(syncErr?"Toujours pas de connexion.":"Synchronisé.")); break;
+    case "savedevname": { const v=($("#devname").value||"").trim().slice(0,40); if(!v) return; lsSet(DEVNAME_LS, v); heartbeat(); toast("Nom enregistré."); render(); break; }
     case "testprint": printTicket({no:"TEST", ts:Date.now(), items:[{qty:1,name:"Test d'impression éàç",price:700}], total:700, pay:"Espèces", received:1000, change:300}); break;
   }
 });
-document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } });
+document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } if(e.target.id==="printserver"){ try{ localStorage.setItem("caisse-bar.printserver", e.target.checked?"1":"0"); }catch(_){} toast(e.target.checked?"Cet ordinateur imprimera les tickets des téléphones.":"Impression des tickets des téléphones arrêtée."); if(e.target.checked){ syncPull(); } }
+  if(e.target.id==="paper"){ try{ localStorage.setItem("caisse-bar.paper", e.target.value); }catch(_){} toast(`Papier ${e.target.value} mm.`); } });
 document.addEventListener("input", e=>{
   if(e.target.id==="recv") updRendu();
   if(["lapp","lstart","lend","lextra"].includes(e.target.id)) locPreview();
@@ -1293,24 +1419,37 @@ document.addEventListener("input", e=>{
   if(e.target.id==="pprice"||e.target.id==="pcost"){ const p=+($("#pprice").value||0), c=+($("#pcost").value||0); $("#peur").textContent = eur(p) + (c?` · marge ${fcfa(p-c)} par unité`:""); }
 });
 window.addEventListener("online", flush);
+// Touche « OK » / Entrée du clavier : valide le champ (tablette : le bouton peut être caché par le clavier).
+const ENTER_ACT = {pin:"unlock", barkey:"syncjoin", devname:"savedevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
+document.addEventListener("keydown", e=>{
+  if(e.key !== "Enter" || !e.target || !ENTER_ACT[e.target.id]) return;
+  const btn = document.querySelector(`[data-act="${ENTER_ACT[e.target.id]}"]`);
+  if(btn){ e.preventDefault(); btn.click(); }
+});
 document.addEventListener("visibilitychange", ()=>{ if(document.hidden) lock(); });
 ["click","input"].forEach(ev=>document.addEventListener(ev, ()=>{ if(role!=="staff") bumpIdle(); }, true));
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) flush(); });
 setInterval(()=>{ if(queue.length) flush(); }, 20000);
 
 /* ---------- démarrage ---------- */
-loadLocal(); render(); setSync();
+loadLocal();
+Object.keys(S.printq).forEach(id => { if(Date.now() - (S.printq[id].ts||0) > 2*86400000) delete S.printq[id]; }); // anciens envois d'impression : inutile de les garder
+render(); setSync();
 function askShiftOnOpen(){ // téléphone de caisse : proposer le début de service si personne n'est en service
   let dev = false; try{ dev = localStorage.getItem(SHIFTDEV_LS)==="1"; }catch(e){}
   if(dev && !openShifts().length && role==="staff" && $("#modal").hidden) showShiftStart(true);
 }
 setTimeout(askShiftOnOpen, 1500);
+setTimeout(checkUpdate, 3000); setInterval(checkUpdate, 3*3600*1000); // nouvelle version : au démarrage puis toutes les 3 heures
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) setTimeout(askShiftOnOpen, 800); });
 (async()=>{
   for(let i=0;i<30 && !window.claude;i++) await new Promise(r=>setTimeout(r,100));
   try{ db = window.claude ? await window.claude.use("db") : null; }catch(e){ db = null; }
   if(db){ subscribe(); flush(); } else { setSync(); if(syncCfg()){ syncFlush(); syncPull(); } }
   setInterval(()=>{ if(!db && syncCfg()){ syncFlush(); syncPull(); } }, 20000);
+  heartbeat(); setInterval(heartbeat, 60000);
+  setInterval(()=>{ if(tab==="plus" && canSupervise() && syncCfg() && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) render(); }, 30000); // « il y a … » à jour
+  setInterval(()=>{ if(!db && syncCfg() && isPrintServer()) syncPull(); }, 6000); // ordinateur imprimante : tickets des téléphones en quelques secondes
   document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && !db && syncCfg()) syncPull(); });
 })();
 </script>
