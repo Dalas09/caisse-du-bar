@@ -303,13 +303,14 @@ function heartbeat(){ // signe de vie toutes les minutes ; les autres appareils 
 }
 const agoTxt = ms => { const m = Math.round(ms/60000); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.floor(m/60)} h ${pad(m%60)}` : `il y a ${Math.floor(m/1440)} j`; };
 function viewDevices(){
-  if(!syncCfg()) return "";
+  if(db || !SYNC_URL) return "";
+  if(!syncCfg()) return `<h3>Appareils</h3><div class="note warn">${WINDOWS?"Cet ordinateur":"Cet appareil"} n'est pas relié au bar : il n'apparaît pas sur les autres appareils. Plus bas, dans « Synchronisation entre appareils », entrez le code de liaison d'un appareil déjà relié.</div>`;
   const me = devId(), now = Date.now();
   const list = Object.entries(S.devices).filter(([,d])=>d).map(([id,d]) => {
     const seen = id === me ? (lsGet(SYNCOK_LS, 0) || 0) : (Date.parse(d.seenAt||"") || d.ts || 0);
     return {id, d, seen, on: now - seen < 3*60*1000};
   }).sort((a,b)=> (b.on-a.on) || (b.seen-a.seen));
-  return `<h3>Appareils</h3><div class="note">En ligne = signe de vie depuis moins de 3 minutes. Un appareil hors ligne garde ses ventes et les envoie au retour d'internet.</div>
+  return `<h3>Appareils</h3><div class="note">Code de liaison : <b class="num">${esc(syncCfg().bar.slice(0,5))}…</b> (il doit être le même partout). En ligne = signe de vie depuis moins de 3 minutes. Un appareil hors ligne garde ses ventes et les envoie au retour d'internet.</div>
   <div class="list">${list.map(({id,d,seen,on})=>`<div class="li"><div class="main"><b><span class="dot ${on?"ok":""}" style="display:inline-block;margin-right:6px;${on?"":"background:var(--bad)"}"></span>${esc(d.name||"Appareil")}${id===me?" (cet appareil)":""}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}${d.version?" · version "+esc(d.version):""}${d.printServer?" · imprime les tickets":""}${d.pending?` · ${d.pending} en attente`:""}</small></div><div class="right">${on?"En ligne":"Hors ligne"}<br><small>${seen?agoTxt(now-seen):"jamais"}</small></div></div>`).join("") || `<div class="note">Aucun appareil pour l'instant.</div>`}</div>`;
 }
 function showSyncInfo(){
@@ -935,7 +936,7 @@ function viewPlus(){
   const ps = products(); const s = S.settings.main || {};
   const m = new Date(); const mk = dayKey(new Date(m.getFullYear(),m.getMonth(),1));
   const ch = Object.entries(S.charges).map(([id,c])=>({id,...c})).filter(c=>c.day>=mk && c.scope!=="appart").sort((a,b)=>b.day.localeCompare(a.day));
-  let h = `<h2>Réglages</h2>`;
+  let h = `<h2>Réglages</h2>${NATIVE?`<p class="note" style="margin-top:-6px">${esc(devName())}${APP_VERSION?` · version ${esc(APP_VERSION)}`:""}</p>`:""}`;
   if(canSupervise()) h += viewDevices(); // en haut : l'administrateur et la superviseure voient tout de suite les postes hors ligne
   if(role==="staff") h += `<div class="note">Vous êtes en mode Serveur. Les prix, les charges et le chiffre d'affaires sont réservés. <button class="btn sm" data-act="role">Entrer un code</button></div>`;
   if(canAdmin()){
@@ -975,13 +976,14 @@ function viewPlus(){
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
   if(!db && SYNC_URL && canAdmin()){
     const c = syncCfg();
-    h += `<h3>Synchronisation entre téléphones</h3>` + (c
-      ? `<div class="note">Ce téléphone est relié au bar. Code de liaison : <b class="num" style="font-family:var(--f-mono)">${esc(c.bar)}</b><br>Entrez ce code sur votre propre téléphone pour suivre les ventes à distance.</div>
-         <button class="btn ghost" data-act="syncoff">Délier ce téléphone</button>`
-      : `<div class="note">Reliez le téléphone de caisse et votre téléphone pour voir les ventes à distance. Il faut internet de temps en temps ; sans internet, la caisse continue de marcher et envoie les ventes plus tard.</div>
-         <div class="form"><button class="btn pri" data-act="syncnew">Relier ce téléphone (téléphone de caisse)</button>
-         <label class="f">Ou entrez le code de liaison du téléphone de caisse<input id="barkey" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX"></label>
-         <button class="btn" data-act="syncjoin">Rejoindre</button></div>`);
+    const ici = WINDOWS ? "cet ordinateur" : "cet appareil";
+    h += `<h3>Synchronisation entre appareils</h3>` + (c
+      ? `<div class="note">${WINDOWS?"Cet ordinateur":"Cet appareil"} est relié au bar. Code de liaison : <b class="num" style="font-family:var(--f-mono)">${esc(c.bar)}</b><br>Tous vos appareils doivent avoir <b>exactement ce même code</b>. Sinon, ils ne se voient pas.</div>
+         <button class="btn ghost" data-act="syncoff">Délier ${ici}</button>`
+      : `<div class="note">Reliez tous vos appareils avec le même code de liaison pour partager les ventes et le stock. Il faut internet de temps en temps ; sans internet, la caisse continue de marcher et envoie les ventes plus tard.</div>
+         <div class="form"><label class="f">Si un autre appareil est déjà relié, entrez son code de liaison (Réglages de cet appareil)<input id="barkey" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX"></label>
+         <button class="btn pri" data-act="syncjoin">Rejoindre le bar</button>
+         <button class="btn ghost" data-act="syncnew">Aucun appareil n'est relié : créer un nouveau code</button></div>`);
   }
   if(canAdmin()) h += `<h3>Sauvegarde</h3><div class="row wrap"><button class="btn" data-act="export">Exporter les ventes (tableur)</button></div>`;
   if(role!=="staff" && hasAdminPin()) h += `<button class="btn ghost wide" style="margin-top:16px" data-act="lock">Verrouiller (mode Serveur)</button>`;
@@ -1326,11 +1328,11 @@ document.addEventListener("click", e=>{
       write("set","charges",uid(),{label,amount,day}); toast("Charge ajoutée."); closeModal(); render(); break; }
     case "newprod": if(!canAdmin()) return; showProdEdit(null); break;
     case "export": if(!canAdmin()) return; exportCSV(); break;
-    case "syncnew": { if(!canAdmin()) return; lsSet(SYNC_LS, {bar:newBarKey()}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncStartAll(); toast("Téléphone relié."); render(); break; }
+    case "syncnew": { if(!canAdmin()) return; if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Attention : un nouveau code crée un bar séparé. Touchez encore si aucun autre appareil n'est relié."; return; } lsSet(SYNC_LS, {bar:newBarKey()}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncStartAll(); toast(WINDOWS ? "Ordinateur relié." : "Appareil relié."); render(); break; }
     case "syncjoin": { if(!canAdmin()) return; const k=($("#barkey").value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/(.{5})(?=.)/g,"$1-"); if(k.length<17){ toast("Le code de liaison a 15 caractères."); return; }
       lsSet(SYNC_LS, {bar:k}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncQ=[]; lsSet(SYNCQ_LS, syncQ); toast("Récupération des ventes…");
-      syncPull().then(()=>{ toast(syncErr ? "Connexion impossible. Vérifiez internet et le code." : "Téléphone relié. Les ventes s'affichent."); render(); }); break; }
-    case "syncoff": { if(!canAdmin()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Téléphone délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
+      syncPull().then(()=>{ toast(syncErr ? "Connexion impossible. Vérifiez internet et le code." : (WINDOWS ? "Ordinateur relié." : "Appareil relié.") + " Les ventes s'affichent."); heartbeat(); render(); }); break; }
+    case "syncoff": { if(!canAdmin()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Appareil délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
     case "newappart": if(!canAdmin()) return; showAppartEdit(null); break;
     case "saveappart": { if(!canAdmin()) return; const name=$("#aname").value.trim(), price=num("aprice"); if(!name||!price){ toast("Le nom et le prix de la nuit sont obligatoires."); return; }
       const data={name, dayPrice:price, weekDisc:Math.min(100,num("aweek")||0), monthDisc:Math.min(100,num("amonth")||0)};
