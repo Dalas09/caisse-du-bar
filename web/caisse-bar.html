@@ -126,6 +126,8 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 .receipt .tt{font-weight:600;font-size:15px}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:30;max-width:90%;text-align:center}
 .cash{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.update{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 16px 8px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);color:var(--fg);font-weight:600}
+.update .btn{flex:none}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}.prod:active{transform:none}}
 </style>
 
@@ -135,6 +137,7 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
     <div class="hd-right"><button class="role" id="rolebtn" data-act="role">Serveur</button>
     <div class="sync" id="sync"><span class="dot"></span><span>Chargement…</span></div></div>
   </header>
+  <div id="update" class="update" hidden></div>
   <main id="view"></main>
   <nav class="tabs" id="tabs">
     <button data-tab="caisse"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M7 7V4h10v3M7 12h4M7 16h10"/></svg>Caisse</button>
@@ -263,6 +266,30 @@ function runPrintQueue(){
     write("update","printq",id,{done:true, doneAt:now});
     native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:j.ticket});
   });
+}
+
+/* ---------- nouvelle version de l'application (Android et Windows) ---------- */
+const APP_VERSION = ""; // injecté à la construction (build-html.js, 1.0.N) ; vide = pas de vérification
+const RELEASES = "https://api.github.com/repos/Dalas09/caisse-du-bar/releases/latest";
+const verNum = v => String(v||"").replace(/^v/,"").split(".").map(Number).reduce((a,n)=>a*1000+(n||0),0);
+let updateUrl = "";
+async function checkUpdate(){
+  if(!NATIVE || !APP_VERSION) return;
+  try{
+    const r = await fetch(RELEASES, {headers:{Accept:"application/vnd.github+json"}}); if(!r.ok) return;
+    const rel = await r.json(), file = WINDOWS ? "caisse-du-bar-installation.exe" : "caisse-du-bar.apk";
+    const asset = (rel.assets||[]).find(a => a.name === file);
+    if(!asset || verNum(rel.tag_name) <= verNum(APP_VERSION)) return;
+    updateUrl = asset.browser_download_url;
+    const el = $("#update"); el.hidden = false;
+    el.innerHTML = `<span>Nouvelle version ${esc(String(rel.tag_name).replace(/^v/,""))} disponible</span><button class="btn pri" data-act="getupdate">Mettre à jour</button>`;
+  }catch(e){}
+}
+function showUpdateHelp(){
+  native({type:"openUrl", url:updateUrl});
+  openModal(`<h2>Mettre à jour</h2><p>Le téléchargement s'ouvre. ${WINDOWS
+    ? "Quand il est fini, ouvrez le fichier <b>caisse-du-bar-installation.exe</b>. Si Windows affiche un avertissement, cliquez sur « Informations complémentaires », puis « Exécuter quand même »."
+    : "Quand il est fini, ouvrez le fichier <b>caisse-du-bar.apk</b> et touchez « Mettre à jour » (autorisez l'installation si on vous le demande)."} Vos ventes et vos réglages sont gardés.</p>`);
 }
 
 /* ---------- utilitaires ---------- */
@@ -1312,6 +1339,7 @@ document.addEventListener("click", e=>{
       write("update","shifts",modalState.id,{name,start,end,day,editedBy:role,editedAt:Date.now()}); toast("Service corrigé."); closeModal(); render(); break; }
     case "delshift": { if(!canCost()) return; if(b.dataset.armed){ write("update","shifts",modalState.id,{deleted:true,editedBy:role,editedAt:Date.now()}); toast("Service supprimé."); closeModal(); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour supprimer"; } break; }
     case "pickprinter": pickPrinter(); break;
+    case "getupdate": showUpdateHelp(); break;
     case "testprint": printTicket({no:"TEST", ts:Date.now(), items:[{qty:1,name:"Test d'impression éàç",price:700}], total:700, pay:"Espèces", received:1000, change:300}); break;
   }
 });
@@ -1338,6 +1366,7 @@ function askShiftOnOpen(){ // téléphone de caisse : proposer le début de serv
   if(dev && !openShifts().length && role==="staff" && $("#modal").hidden) showShiftStart(true);
 }
 setTimeout(askShiftOnOpen, 1500);
+setTimeout(checkUpdate, 3000); setInterval(checkUpdate, 3*3600*1000); // nouvelle version : au démarrage puis toutes les 3 heures
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) setTimeout(askShiftOnOpen, 800); });
 (async()=>{
   for(let i=0;i<30 && !window.claude;i++) await new Promise(r=>setTimeout(r,100));

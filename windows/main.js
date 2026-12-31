@@ -1,7 +1,7 @@
 // Caisse du Bar pour Windows : la même page que l'application Android, dans une fenêtre Electron.
 // Les données restent sur l'ordinateur (stockage local) et se synchronisent avec les téléphones par le code de liaison.
 // L'impression passe par n'importe quelle imprimante installée dans Windows (thermique 80 mm comme l’Epson TM-T20III, ou 58 mm, avec son pilote).
-const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 
@@ -68,6 +68,8 @@ ipcMain.on("from-page", async (_e, data) => {
     } else if (msg.type === "print") {
       await printTicket(msg.address, msg.ticket, msg.paper || 80);
       reply({ type: "printed" });
+    } else if (msg.type === "openUrl") {
+      if (/^https:\/\/github\.com\//.test(msg.url || "")) await shell.openExternal(msg.url);
     } else if (msg.type === "share") {
       if (msg.filename) {
         const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath("documents"), msg.filename) });

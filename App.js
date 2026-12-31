@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Platform, PermissionsAndroid, Share, StyleSheet, View } from "react-native";
+import { Linking, Platform, PermissionsAndroid, Share, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { WebView } from "react-native-webview";
 import RNBluetoothClassic from "react-native-bluetooth-classic";
@@ -43,7 +43,9 @@ export default function App() {
     let msg;
     try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
-      if (msg.type === "share") {
+      if (msg.type === "openUrl") {
+        if (/^https:\/\/github\.com\//.test(msg.url || "")) await Linking.openURL(msg.url);
+      } else if (msg.type === "share") {
         await Share.share({ message: msg.text, title: msg.filename });
       } else if (msg.type === "listPrinters") {
         const usb = await usbPrinters();
