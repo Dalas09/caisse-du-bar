@@ -215,6 +215,8 @@ const WINDOWS = NATIVE && window.ReactNativeWebView.platform === "windows"; // p
 const native = msg => { try{ window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }catch(e){} };
 function getPrinter(){ try{ return JSON.parse(localStorage.getItem("caisse-bar.printer")||"null"); }catch(e){ return null; } }
 function setPrinter(p){ try{ localStorage.setItem("caisse-bar.printer", JSON.stringify(p)); }catch(e){} }
+// Largeur du papier : 80 mm (Epson TM-T20III…) par défaut sur Windows, 58 mm sur téléphone (imprimantes Bluetooth, Q3 Pro).
+function getPaper(){ try{ const v = localStorage.getItem("caisse-bar.paper"); if(v==="58"||v==="80") return +v; }catch(e){} return WINDOWS ? 80 : 58; }
 window.__fromNative = msg => {
   if(msg.type==="printers"){
     if(!msg.devices.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
@@ -230,7 +232,7 @@ function printTicket(t){
   const p = getPrinter();
   if(!p){ toast("Choisissez d'abord l'imprimante."); native({type:"listPrinters"}); return; }
   const d = new Date(t.ts);
-  native({type:"print", address:p.address, ticket:{
+  native({type:"print", address:p.address, paper:getPaper(), ticket:{
     bar: barName(), no: t.no, date: `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`, time: fmtTime(t.ts),
     table: t.table||"", client: t.client||"", items: t.items.map(l=>({qty:l.qty, name:l.name, amount:fcfa(l.price*l.qty)})),
     subtotal: t.discount ? fcfa(t.subtotal) : "", discount: t.discount ? "-" + fcfa(t.discount) : "", total: fcfa(t.total), totalEur: eur(t.total).replace("€","EUR"), pay: t.pay, received: fcfa(t.received), change: t.pay==="Espèces" ? fcfa(t.change) : "",
@@ -879,6 +881,7 @@ function viewPlus(){
   if(NATIVE) h += `<h3>${WINDOWS ? "Imprimante" : "Imprimante Bluetooth"}</h3>
   <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>`:"Aucune imprimante choisie."}</div>
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
+  <label class="f" style="margin-top:10px">Largeur du papier<select id="paper"><option value="80" ${getPaper()===80?"selected":""}>80 mm (grande imprimante, Epson TM-T20III)</option><option value="58" ${getPaper()===58?"selected":""}>58 mm (petite imprimante)</option></select></label>
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
   if(!db && SYNC_URL && canAdmin()){
     const c = syncCfg();
@@ -1285,7 +1288,7 @@ document.addEventListener("click", e=>{
     case "testprint": printTicket({no:"TEST", ts:Date.now(), items:[{qty:1,name:"Test d'impression éàç",price:700}], total:700, pay:"Espèces", received:1000, change:300}); break;
   }
 });
-document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } });
+document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } if(e.target.id==="paper"){ try{ localStorage.setItem("caisse-bar.paper", e.target.value); }catch(_){} toast(`Papier ${e.target.value} mm.`); } });
 document.addEventListener("input", e=>{
   if(e.target.id==="recv") updRendu();
   if(["lapp","lstart","lend","lextra"].includes(e.target.id)) locPreview();
