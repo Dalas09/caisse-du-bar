@@ -1,5 +1,6 @@
-// Mise en page d'un ticket pour imprimante thermique 58 mm (32 caractères), commandes ESC/POS.
-const WIDTH = 32;
+// Mise en page d'un ticket pour imprimante thermique, commandes ESC/POS.
+// Papier 58 mm : 32 caractères par ligne ; papier 80 mm (Epson TM-T20III…) : 48 caractères.
+let WIDTH = 32;
 
 // Table de caractères PC850 (sélectionnée par ESC t 2) pour les accents français.
 const CP850 = {
@@ -26,7 +27,7 @@ const cmd = {
   left: [ESC, 0x61, 0], center: [ESC, 0x61, 1],
   boldOn: [ESC, 0x45, 1], boldOff: [ESC, 0x45, 0],
   big: [GS, 0x21, 0x11], tall: [GS, 0x21, 0x01], normal: [GS, 0x21, 0x00],
-  feed: n => [ESC, 0x64, n], cut: [GS, 0x56, 0x01],
+  feed: n => [ESC, 0x64, n], cut: [GS, 0x56, 0x01], feedCut: [GS, 0x56, 0x42, 0x03], // feedCut : avance jusqu'au massicot puis coupe (Epson)
 };
 
 function wrap(text, width) {
@@ -45,7 +46,8 @@ function cols(left, right, width = WIDTH) {
   return ls.map((l, i) => i === ls.length - 1 ? l.padEnd(lw) + " " + r : l);
 }
 
-export function ticketBytes(t) {
+export function ticketBytes(t, paper = 58) {
+  WIDTH = paper == 80 ? 48 : 32;
   const b = [];
   const add = (...parts) => parts.forEach(p => Array.isArray(p) ? b.push(...p) : b.push(...encode(p)));
   const line = s => add(s, [LF]);
@@ -71,7 +73,7 @@ export function ticketBytes(t) {
   if (t.cancelled) { add(cmd.center, cmd.boldOn); line("*** TICKET ANNULÉ ***"); add(cmd.boldOff); }
   add(cmd.center); line(sep);
   wrap(t.footer, WIDTH).forEach(line);
-  add(cmd.feed(4), cmd.cut);
+  if (paper == 80) add(cmd.feed(1), cmd.feedCut); else add(cmd.feed(4), cmd.cut);
   return b;
 }
 

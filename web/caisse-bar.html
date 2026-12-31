@@ -209,7 +209,7 @@ const TEAM_DEFAULT = [
   {name:"Serveuse Dalas 2", job:"Boîte de nuit Dalas (prénom et horaires à définir)", days:[], start:"", end:"", rate:0}
 ];
 
-/* ---------- application téléphone (impression Bluetooth) ---------- */
+/* ---------- application téléphone (impression Bluetooth ou USB) et programme Windows ---------- */
 const NATIVE = !!window.ReactNativeWebView;
 const WINDOWS = NATIVE && window.ReactNativeWebView.platform === "windows"; // programme Windows (Electron)
 const native = msg => { try{ window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }catch(e){} };
@@ -220,8 +220,8 @@ function getPaper(){ try{ const v = localStorage.getItem("caisse-bar.paper"); if
 window.__fromNative = msg => {
   if(msg.type==="printers"){
     if(!msg.devices.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
-      : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p>`); return; }
-    openModal(`<h2>Choisir l'imprimante</h2><div class="list">${msg.devices.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${esc(d.address)}</small></div></button>`).join("")}</div>`);
+      : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p><p>Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis touchez de nouveau « Choisir l'imprimante ».</p>`); return; }
+    openModal(`<h2>Choisir l'imprimante</h2><div class="list">${msg.devices.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}" data-pkind="${esc(d.kind||"")}" data-pepson="${d.epson?1:""}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${d.kind==="usb"?"Câble USB":d.kind==="bt"?"Bluetooth · "+esc(d.address):esc(d.address)}</small></div></button>`).join("")}</div>${WINDOWS?"":`<p class="note" style="margin-top:10px">Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis rouvrez cette liste.</p>`}`);
   }
   else if(msg.type==="printed"){ toast("Ticket imprimé."); }
   else if(msg.type==="error"){ toast(msg.message || "Impression impossible."); }
@@ -232,7 +232,7 @@ function printTicket(t){
   const p = getPrinter();
   if(!p){ toast("Choisissez d'abord l'imprimante."); native({type:"listPrinters"}); return; }
   const d = new Date(t.ts);
-  native({type:"print", address:p.address, paper:getPaper(), ticket:{
+  native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:{
     bar: barName(), no: t.no, date: `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`, time: fmtTime(t.ts),
     table: t.table||"", client: t.client||"", items: t.items.map(l=>({qty:l.qty, name:l.name, amount:fcfa(l.price*l.qty)})),
     subtotal: t.discount ? fcfa(t.subtotal) : "", discount: t.discount ? "-" + fcfa(t.discount) : "", total: fcfa(t.total), totalEur: eur(t.total).replace("€","EUR"), pay: t.pay, received: fcfa(t.received), change: t.pay==="Espèces" ? fcfa(t.change) : "",
@@ -878,8 +878,8 @@ function viewPlus(){
     <div class="list">${ps.map(p=>`<button class="li" data-costedit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}</small></div><div class="right num">${p.cost?"achat "+fcfa(p.cost):"achat ?"}</div></button>`).join("")}</div>`;
   }
   if(canSupervise()) h += viewTeam();
-  if(NATIVE) h += `<h3>${WINDOWS ? "Imprimante" : "Imprimante Bluetooth"}</h3>
-  <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>`:"Aucune imprimante choisie."}</div>
+  if(NATIVE) h += `<h3>Imprimante</h3>
+  <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>${getPrinter().kind==="usb"?" (câble USB)":""}`:"Aucune imprimante choisie."}</div>
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
   <label class="f" style="margin-top:10px">Largeur du papier<select id="paper"><option value="80" ${getPaper()===80?"selected":""}>80 mm (grande imprimante, Epson TM-T20III)</option><option value="58" ${getPaper()===58?"selected":""}>58 mm (petite imprimante)</option></select></label>
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
@@ -1165,7 +1165,7 @@ document.addEventListener("click", e=>{
   if(d.ticket){ showTicket(d.ticket,false); return; }
   if(d.copyticket){ copyText(ticketText(S.tickets[d.copyticket])); return; }
   if(d.printticket){ printTicket(S.tickets[d.printticket]); return; }
-  if(d.printer){ setPrinter({address:d.printer, name:d.pname}); toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
+  if(d.printer){ setPrinter({address:d.printer, name:d.pname, kind:d.pkind||""}); if(d.pkind==="usb" || d.pepson || /epson|tm-t/i.test(d.pname||"")){ try{ localStorage.setItem("caisse-bar.paper","80"); }catch(_){} } toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
   if(d.saveticket){ const t=S.tickets[d.saveticket]; saveFile(`ticket-${t.no}.txt`, ticketText(t), "text/plain"); return; }
   if(d.cancelticket){ if(!canCost()) return;
     const reason = ($("#cancelreason").value||"").trim(); if(!reason){ toast("Indiquez le motif de l'annulation."); return; }

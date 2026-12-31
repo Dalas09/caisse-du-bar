@@ -5,6 +5,7 @@ import { WebView } from "react-native-webview";
 import RNBluetoothClassic from "react-native-bluetooth-classic";
 import html from "./src/caisseHtml";
 import { ticketBytes, toBase64 } from "./src/escpos";
+import EscposPrinter from "./modules/escpos-printer";
 
 async function askBluetooth() {
   if (Platform.OS !== "android") return true;
@@ -21,12 +22,17 @@ async function askBluetooth() {
   return true;
 }
 
-async function print(address, ticket) {
+// Imprimantes branchées par câble USB (adaptateur OTG), par exemple l'Epson TM-T20III.
+async function usbPrinters() {
+  try { return EscposPrinter ? (await EscposPrinter.usbList()).map(d => ({ ...d, kind: "usb" })) : []; } catch { return []; }
+}
+
+async function print(address, ticket, paper) {
   let device = null;
   const connected = await RNBluetoothClassic.getConnectedDevices();
   device = connected.find(d => d.address === address) || null;
   if (!device) device = await RNBluetoothClassic.connectToDevice(address, { delimiter: "", charset: "ascii" });
-  await RNBluetoothClassic.writeToDevice(address, toBase64(ticketBytes(ticket)), "base64");
+  await RNBluetoothClassic.writeToDevice(address, toBase64(ticketBytes(ticket, paper)), "base64");
 }
 
 export default function App() {
@@ -40,16 +46,30 @@ export default function App() {
       if (msg.type === "share") {
         await Share.share({ message: msg.text, title: msg.filename });
       } else if (msg.type === "listPrinters") {
-        if (!(await askBluetooth())) return reply({ type: "error", message: "Autorisez le Bluetooth pour imprimer." });
-        const devices = await RNBluetoothClassic.getBondedDevices();
-        reply({ type: "printers", devices: devices.map(d => ({ name: d.name, address: d.address })) });
+        const usb = await usbPrinters();
+        let bt = [];
+        if (await askBluetooth()) {
+          try { bt = (await RNBluetoothClassic.getBondedDevices()).map(d => ({ name: d.name, address: d.address, kind: "bt" })); } catch {}
+        } else if (!usb.length) return reply({ type: "error", message: "Autorisez le Bluetooth pour imprimer, ou branchez l'imprimante en USB." });
+        reply({ type: "printers", devices: [...usb, ...bt] });
       } else if (msg.type === "print") {
-        if (!(await askBluetooth())) return reply({ type: "error", message: "Autorisez le Bluetooth pour imprimer." });
-        await print(msg.address, msg.ticket);
+        const b64 = () => toBase64(ticketBytes(msg.ticket, msg.paper));
+        if (msg.kind === "usb") {
+          if (!EscposPrinter) throw new Error("usb");
+          await EscposPrinter.usbPrint(msg.address, b64());
+        } else if (msg.kind === "net") {
+          if (!EscposPrinter) throw new Error("net");
+          await EscposPrinter.netPrint(msg.address, 9100, b64());
+        } else {
+          if (!(await askBluetooth())) return reply({ type: "error", message: "Autorisez le Bluetooth pour imprimer." });
+          await print(msg.address, msg.ticket, msg.paper);
+        }
         reply({ type: "printed" });
       }
     } catch (err) {
-      reply({ type: "error", message: "Impression impossible. Vérifiez que l'imprimante est allumée et proche du téléphone." });
+      reply({ type: "error", message: msg.kind === "usb"
+        ? "Impression USB impossible. Vérifiez le câble et l'adaptateur, que l'imprimante est allumée, et acceptez l'autorisation USB."
+        : "Impression impossible. Vérifiez que l'imprimante est allumée et proche du téléphone." });
     }
   }
 
