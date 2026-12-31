@@ -67,7 +67,7 @@ ipcMain.on("from-page", async (_e, data) => {
       reply({ type: "printers", devices: ps.map(p => ({ name: p.displayName || p.name, address: p.name })) });
     } else if (msg.type === "print") {
       await printTicket(msg.address, msg.ticket, msg.paper || 80);
-      reply({ type: "printed" });
+      reply({ type: "printed", job: msg.job });
     } else if (msg.type === "openUrl") {
       if (/^https:\/\/github\.com\//.test(msg.url || "")) await shell.openExternal(msg.url);
     } else if (msg.type === "share") {
@@ -77,6 +77,6 @@ ipcMain.on("from-page", async (_e, data) => {
       } else { clipboard.writeText(msg.text); reply({ type: "toast", message: "Ticket copié. Collez-le dans WhatsApp ou un e-mail." }); }
     }
   } catch (err) {
-    reply({ type: "error", message: msg.type === "print" ? "Impression impossible. Vérifiez que l'imprimante est allumée et installée dans Windows." : "Opération impossible." });
+    reply({ type: "error", job: msg.job, detail: String(err && err.message || err), message: msg.type === "print" ? "Impression impossible. Vérifiez que l'imprimante est allumée et installée dans Windows." : "Opération impossible." });
   }
 });

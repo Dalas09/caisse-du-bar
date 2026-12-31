@@ -236,8 +236,8 @@ function showPrinterPicker(devices){
 function pickPrinter(){ if(NATIVE) native({type:"listPrinters"}); else showPrinterPicker([]); }
 window.__fromNative = msg => {
   if(msg.type==="printers") showPrinterPicker(msg.devices || []);
-  else if(msg.type==="printed"){ toast("Ticket imprimé."); }
-  else if(msg.type==="error"){ toast(msg.message || "Impression impossible."); }
+  else if(msg.type==="printed"){ if(msg.job) printJobResult(msg.job, true); else toast("Ticket imprimé."); }
+  else if(msg.type==="error"){ if(msg.job) printJobResult(msg.job, false, msg.detail || msg.message); toast(msg.message || "Impression impossible."); }
   else if(msg.type==="toast"){ toast(msg.message); }
 };
 window.addEventListener("message", e => { if(e.data && e.data.__fromNative) window.__fromNative(e.data.__fromNative); });
@@ -252,22 +252,47 @@ function printTicket(t){
     cancelled: !!t.cancelled, footer: (S.settings.main||{}).footer || "Merci de votre visite !"};
   if(p.kind==="pc"){
     if(!syncCfg()){ toast("Reliez d'abord cet appareil au bar (code de liaison)."); return; }
-    write("set","printq",uid(),{ticket:data, ts:Date.now(), from:WINDOWS?"ordinateur":"téléphone", done:false});
-    toast("Ticket envoyé à l'ordinateur."); return;
+    const jid = uid(); sentJobs[jid] = Date.now();
+    write("set","printq",jid,{ticket:data, ts:Date.now(), from:devName(), done:false});
+    toast(syncErr ? "Ticket gardé : il partira vers l'ordinateur au retour d'internet." : "Ticket envoyé à l'ordinateur…"); return;
   }
   native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:data});
   toast("Impression en cours…");
 }
 // Sur l'ordinateur « imprimante du bar » : imprime les tickets envoyés par les téléphones (moins de 30 minutes).
+// Un envoi n'est marqué « imprimé » qu'après la réponse de l'imprimante ; 3 essais au plus, puis « échec » visible sur l'appareil qui l'a envoyé.
+const printTries = {}, printBusy = {};
+let lastJobAt = 0;
+function jobTime(j){ const t = Date.parse(j.seenAt||""); return isNaN(t) ? (j.ts||0) : t; } // heure du serveur : ne dépend pas de l'horloge de la tablette
 function runPrintQueue(){
   if(!isPrintServer()) return;
   const p = getPrinter(); if(!p) return;
   const now = Date.now();
-  Object.entries(S.printq).filter(([,j]) => j && !j.done && j.ticket && now - (j.ts||0) < 30*60*1000).sort((a,b)=>a[1].ts-b[1].ts).forEach(([id,j]) => {
-    write("update","printq",id,{done:true, doneAt:now});
-    native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:j.ticket});
+  Object.entries(S.printq).filter(([id,j]) => j && !j.done && !j.failed && j.ticket && !printBusy[id] && Math.abs(now - jobTime(j)) < 30*60*1000).sort((a,b)=>jobTime(a[1])-jobTime(b[1])).forEach(([id,j]) => {
+    printBusy[id] = Date.now(); lastJobAt = Date.now();
+    native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:j.ticket, job:id});
   });
 }
+function printJobResult(id, ok, why){
+  delete printBusy[id];
+  if(!S.printq[id]) return;
+  if(ok){ write("update","printq",id,{done:true, doneAt:Date.now(), by:devName()}); return; }
+  printTries[id] = (printTries[id]||0) + 1;
+  if(printTries[id] >= 3) write("update","printq",id,{failed:true, error:why||"Impression impossible", by:devName()});
+  else setTimeout(runPrintQueue, 5000);
+}
+setInterval(()=>{ const t = Date.now(); Object.keys(printBusy).forEach(id => { if(t - printBusy[id] > 60000) printJobResult(id, false, "Pas de réponse de l'imprimante"); }); }, 15000);
+// Sur la tablette ou le téléphone : dire si l'ordinateur a imprimé le ticket envoyé.
+const sentJobs = {};
+function watchSentJobs(){
+  Object.keys(sentJobs).forEach(id => {
+    const j = S.printq[id], age = Date.now() - sentJobs[id];
+    if(j && j.done){ delete sentJobs[id]; toast("Ticket imprimé sur l'ordinateur."); }
+    else if(j && j.failed){ delete sentJobs[id]; toast(`L'ordinateur n'a pas pu imprimer : ${j.error||"erreur"}.`); }
+    else if(age > 45000){ delete sentJobs[id]; openModal(`<h2>Ticket pas encore imprimé</h2><p>L'ordinateur n'a pas répondu. Vérifiez sur l'ordinateur :</p><ul><li>la caisse est ouverte (version 1.0.15 ou plus) ;</li><li>dans Réglages, il est dans la liste « Appareils » avec le même code de liaison ;</li><li>la case « Imprimer ici les tickets envoyés par les téléphones » est cochée et l'Epson est choisie ;</li><li>internet marche sur l'ordinateur et sur cet appareil.</li></ul><p>Le ticket sortira dès que l'ordinateur sera prêt (pendant 30 minutes).</p>`); }
+  });
+}
+setInterval(()=>{ if(Object.keys(sentJobs).length){ syncPull(); setTimeout(watchSentJobs, 1500); } }, 5000);
 
 /* ---------- nouvelle version de l'application (Android et Windows) ---------- */
 const APP_VERSION = ""; // injecté à la construction (build-html.js, 1.0.N) ; vide = pas de vérification
@@ -458,7 +483,7 @@ async function syncPull(){
       rows.forEach(row => {
         if(!S[row.coll] || syncQ.some(x => x.coll === row.coll && x.id === row.id)) return;
         if(row.deleted) delete S[row.coll][row.id];
-        else S[row.coll][row.id] = row.coll === "devices" ? {...row.data, seenAt: row.updated_at} : row.data; // heure du serveur : ne dépend pas de l'horloge de l'appareil
+        else S[row.coll][row.id] = (row.coll === "devices" || row.coll === "printq") ? {...row.data, seenAt: row.updated_at} : row.data; // heure du serveur : ne dépend pas de l'horloge de l'appareil
         if(row.coll === "devices") devChanged = true; else changed = true;
         if(row.updated_at > since) since = row.updated_at;
       });
@@ -973,7 +998,7 @@ function viewPlus(){
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
   <label class="f" style="margin-top:10px">Largeur du papier<select id="paper"><option value="80" ${getPaper()===80?"selected":""}>80 mm (grande imprimante, Epson TM-T20III)</option><option value="58" ${getPaper()===58?"selected":""}>58 mm (petite imprimante)</option></select></label>
   ${WINDOWS?`<label class="row" style="margin-top:10px;gap:8px"><input id="printserver" type="checkbox" style="width:auto" ${isPrintServer()?"checked":""} ${syncCfg()?"":"disabled"}> Imprimer ici les tickets envoyés par les téléphones et la tablette</label>
-  <div class="note">${syncCfg()?"Laissez la caisse ouverte sur cet ordinateur. Sur les téléphones, choisissez « Imprimante de l'ordinateur ».":"Reliez d'abord cet ordinateur au bar (Synchronisation, code de liaison) pour recevoir les tickets des téléphones."}</div>`:""}
+  <div class="note">${syncCfg()?`Laissez la caisse ouverte sur cet ordinateur. Sur les téléphones, choisissez « Imprimante de l'ordinateur ».${isPrintServer()?(()=>{ const js=Object.values(S.printq).filter(j=>j&&j.ticket); const last=js.sort((a,b)=>jobTime(b)-jobTime(a))[0]; return `<br>Tickets reçus aujourd'hui : <b>${js.filter(j=>jobTime(j)>parseDay(dayKey(new Date())).getTime()).length}</b>${last?` · dernier ${agoTxt(Date.now()-jobTime(last))}, ${last.done?"imprimé":last.failed?"échec : "+esc(last.error||""):"en attente"}`:""}${getPrinter()?"":"<br><b>Choisissez l'imprimante ci-dessus.</b>"}`; })():""}`:"Reliez d'abord cet ordinateur au bar (Synchronisation, code de liaison) pour recevoir les tickets des téléphones."}</div>`:""}
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
   if(!db && SYNC_URL && canAdmin()){
     const c = syncCfg();
