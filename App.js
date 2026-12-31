@@ -27,12 +27,28 @@ async function usbPrinters() {
   try { return EscposPrinter ? (await EscposPrinter.usbList()).map(d => ({ ...d, kind: "usb" })) : []; } catch { return []; }
 }
 
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// Connexion Bluetooth : sécurisée d'abord, puis non sécurisée (imprimantes intégrées des terminaux de caisse,
+// vues comme une imprimante Bluetooth virtuelle, par exemple « vBtPrinter » sur le Q3 Pro).
+async function connectPrinter(address) {
+  try { await RNBluetoothClassic.disconnectFromDevice(address); } catch {}
+  try { return await RNBluetoothClassic.connectToDevice(address, { delimiter: "", charset: "ascii", secure: true }); }
+  catch (e) {
+    await wait(300);
+    return await RNBluetoothClassic.connectToDevice(address, { delimiter: "", charset: "ascii", secure: false });
+  }
+}
+
 async function print(address, ticket, paper) {
-  let device = null;
-  const connected = await RNBluetoothClassic.getConnectedDevices();
-  device = connected.find(d => d.address === address) || null;
-  if (!device) device = await RNBluetoothClassic.connectToDevice(address, { delimiter: "", charset: "ascii" });
-  await RNBluetoothClassic.writeToDevice(address, toBase64(ticketBytes(ticket, paper)), "base64");
+  const data = toBase64(ticketBytes(ticket, paper));
+  await connectPrinter(address);
+  try {
+    await RNBluetoothClassic.writeToDevice(address, data, "base64");
+    await wait(1500); // laisser l'imprimante recevoir tout le ticket avant de couper
+  } finally {
+    try { await RNBluetoothClassic.disconnectFromDevice(address); } catch {}
+  }
 }
 
 export default function App() {
