@@ -152,7 +152,7 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 "use strict";
 const RATE = 655.957; // 1 € = 655,957 FCFA (parité fixe)
 const LS_KEY = "caisse-bar.v1";
-const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts","overtime"];
+const COLLS = ["products","tickets","tabs","moves","charges","settings","apparts","locations","shifts","overtime","printq"]; // printq : tickets envoyés à l'imprimante du PC
 const CATS = ["Entrées","Plats africains","Accompagnements","Fast food","Braise","Bières locales","Boosters","Bières étrangères","Softs & eaux","Whisky & liqueurs","Vins rouges","Vins blancs"];
 const BAR_DEFAULT = "Casa Bella";
 
@@ -217,12 +217,21 @@ function getPrinter(){ try{ return JSON.parse(localStorage.getItem("caisse-bar.p
 function setPrinter(p){ try{ localStorage.setItem("caisse-bar.printer", JSON.stringify(p)); }catch(e){} }
 // Largeur du papier : 80 mm (Epson TM-T20III…) par défaut sur Windows, 58 mm sur téléphone (imprimantes Bluetooth, Q3 Pro).
 function getPaper(){ try{ const v = localStorage.getItem("caisse-bar.paper"); if(v==="58"||v==="80") return +v; }catch(e){} return WINDOWS ? 80 : 58; }
+// Imprimante de l'ordinateur : le téléphone envoie le ticket par la synchronisation, le PC (programme Windows) l'imprime.
+const PC_PRINTER = {address:"pc", name:"Imprimante de l'ordinateur (par internet)", kind:"pc"};
+const canPrint = () => NATIVE || !!syncCfg();
+const isPrintServer = () => { try{ return WINDOWS && localStorage.getItem("caisse-bar.printserver")==="1"; }catch(e){ return false; } };
+function showPrinterPicker(devices){
+  const list = [...devices];
+  if(!WINDOWS && syncCfg()) list.push(PC_PRINTER);
+  if(!list.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
+    : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p><p>Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis touchez de nouveau « Choisir l'imprimante ».</p>${SYNC_URL?`<p>Pour imprimer sur l'imprimante de l'ordinateur, reliez d'abord cet appareil au bar (Réglages, Synchronisation, code de liaison).</p>`:""}`); return; }
+  const sub = d => d.kind==="pc" ? "Le ticket sort sur l'ordinateur en quelques secondes. Il faut internet et la caisse ouverte sur l'ordinateur." : d.kind==="usb" ? "Câble USB" : d.kind==="bt" ? "Bluetooth · "+esc(d.address) : esc(d.address);
+  openModal(`<h2>Choisir l'imprimante</h2><div class="list">${list.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}" data-pkind="${esc(d.kind||"")}" data-pepson="${d.epson?1:""}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${sub(d)}</small></div></button>`).join("")}</div>${WINDOWS||!NATIVE?"":`<p class="note" style="margin-top:10px">Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis rouvrez cette liste.</p>`}`);
+}
+function pickPrinter(){ if(NATIVE) native({type:"listPrinters"}); else showPrinterPicker([]); }
 window.__fromNative = msg => {
-  if(msg.type==="printers"){
-    if(!msg.devices.length){ openModal(WINDOWS ? `<h2>Imprimante</h2><p>Aucune imprimante installée dans Windows. Branchez l'imprimante, installez son pilote (Paramètres, puis Bluetooth et appareils, puis Imprimantes), puis revenez ici.</p>`
-      : `<h2>Imprimante</h2><p>Aucune imprimante appairée. Allumez l'imprimante, ouvrez les réglages Bluetooth du téléphone et appairez-la (code souvent 0000 ou 1234), puis revenez ici.</p><p>Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis touchez de nouveau « Choisir l'imprimante ».</p>`); return; }
-    openModal(`<h2>Choisir l'imprimante</h2><div class="list">${msg.devices.map(d=>`<button class="li" data-printer="${esc(d.address)}" data-pname="${esc(d.name)}" data-pkind="${esc(d.kind||"")}" data-pepson="${d.epson?1:""}"><div class="main"><b>${esc(d.name||"Sans nom")}</b><small>${d.kind==="usb"?"Câble USB":d.kind==="bt"?"Bluetooth · "+esc(d.address):esc(d.address)}</small></div></button>`).join("")}</div>${WINDOWS?"":`<p class="note" style="margin-top:10px">Imprimante en câble USB (Epson TM-T20III) : branchez-la à la tablette avec un adaptateur USB-C (OTG), allumez-la, puis rouvrez cette liste.</p>`}`);
-  }
+  if(msg.type==="printers") showPrinterPicker(msg.devices || []);
   else if(msg.type==="printed"){ toast("Ticket imprimé."); }
   else if(msg.type==="error"){ toast(msg.message || "Impression impossible."); }
   else if(msg.type==="toast"){ toast(msg.message); }
@@ -230,14 +239,30 @@ window.__fromNative = msg => {
 window.addEventListener("message", e => { if(e.data && e.data.__fromNative) window.__fromNative(e.data.__fromNative); });
 function printTicket(t){
   const p = getPrinter();
-  if(!p){ toast("Choisissez d'abord l'imprimante."); native({type:"listPrinters"}); return; }
+  if(!p || (!NATIVE && p.kind!=="pc")){ toast("Choisissez d'abord l'imprimante."); pickPrinter(); return; }
   const d = new Date(t.ts);
-  native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:{
+  const data = {
     bar: barName(), no: t.no, date: `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`, time: fmtTime(t.ts),
     table: t.table||"", client: t.client||"", items: t.items.map(l=>({qty:l.qty, name:l.name, amount:fcfa(l.price*l.qty)})),
     subtotal: t.discount ? fcfa(t.subtotal) : "", discount: t.discount ? "-" + fcfa(t.discount) : "", total: fcfa(t.total), totalEur: eur(t.total).replace("€","EUR"), pay: t.pay, received: fcfa(t.received), change: t.pay==="Espèces" ? fcfa(t.change) : "",
-    cancelled: !!t.cancelled, footer: (S.settings.main||{}).footer || "Merci de votre visite !"}});
+    cancelled: !!t.cancelled, footer: (S.settings.main||{}).footer || "Merci de votre visite !"};
+  if(p.kind==="pc"){
+    if(!syncCfg()){ toast("Reliez d'abord cet appareil au bar (code de liaison)."); return; }
+    write("set","printq",uid(),{ticket:data, ts:Date.now(), from:WINDOWS?"ordinateur":"téléphone", done:false});
+    toast("Ticket envoyé à l'ordinateur."); return;
+  }
+  native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:data});
   toast("Impression en cours…");
+}
+// Sur l'ordinateur « imprimante du bar » : imprime les tickets envoyés par les téléphones (moins de 30 minutes).
+function runPrintQueue(){
+  if(!isPrintServer()) return;
+  const p = getPrinter(); if(!p) return;
+  const now = Date.now();
+  Object.entries(S.printq).filter(([,j]) => j && !j.done && j.ticket && now - (j.ts||0) < 30*60*1000).sort((a,b)=>a[1].ts-b[1].ts).forEach(([id,j]) => {
+    write("update","printq",id,{done:true, doneAt:now});
+    native({type:"print", address:p.address, kind:p.kind||"", paper:getPaper(), ticket:j.ticket});
+  });
 }
 
 /* ---------- utilitaires ---------- */
@@ -279,7 +304,7 @@ let idleT;
 function bumpIdle(){ clearTimeout(idleT); idleT = setTimeout(lock, 10*60*1000); }
 
 /* ---------- données : cache local + base partagée ---------- */
-const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{}, overtime:{} };
+const S = { products:{}, tickets:{}, tabs:{}, moves:{}, charges:{}, settings:{}, apparts:{}, locations:{}, shifts:{}, overtime:{}, printq:{} };
 let queue = [];            // écritures en attente (hors ligne)
 let db = null, online = false, loaded = false;
 
@@ -361,7 +386,7 @@ async function syncFlush(){
   syncBusy = false; setSync();
 }
 async function syncPull(){
-  const c = syncCfg(); if(!c || document.hidden) return;
+  const c = syncCfg(); if(!c || (document.hidden && !isPrintServer())) return;
   try{
     let since = lsGet(SYNCLAST_LS, "1970-01-01T00:00:00Z"), changed = false, more = true;
     // marge d'une minute : une ligne validée en retard n'est pas perdue (réappliquer est sans effet)
@@ -378,7 +403,7 @@ async function syncPull(){
       more = rows.length === 1000; if(more) from = rows[rows.length-1].updated_at;
     }
     lsSet(SYNCLAST_LS, since); syncErr = false;
-    if(changed){ saveLocal(); render(); }
+    if(changed){ saveLocal(); render(); runPrintQueue(); }
   }catch(e){ syncErr = true; }
   setSync();
 }
@@ -777,7 +802,7 @@ function showLoc(id){
   <div class="li"><div class="main">Payé (${esc(l.pay||"")})</div><div class="right num">${fcfa(l.paid||0)}</div></div></div>
   <div class="form" style="margin-top:12px">
   ${l.paid<l.total?`<button class="btn pri wide" data-act="locpaid">Marquer comme payée (reste ${fcfa(l.total-(l.paid||0))})</button>`:""}
-  ${NATIVE?`<button class="btn wide" data-act="locprint">Imprimer le reçu</button>`:""}
+  ${canPrint()?`<button class="btn wide" data-act="locprint">Imprimer le reçu</button>`:""}
   <button class="btn wide" data-act="locedit">Modifier</button>
   ${canCost()?`<button class="btn danger wide" data-act="loccancel">Annuler cette location</button>`:""}</div>`, {kind:"locview", id});
 }
@@ -878,10 +903,12 @@ function viewPlus(){
     <div class="list">${ps.map(p=>`<button class="li" data-costedit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}</small></div><div class="right num">${p.cost?"achat "+fcfa(p.cost):"achat ?"}</div></button>`).join("")}</div>`;
   }
   if(canSupervise()) h += viewTeam();
-  if(NATIVE) h += `<h3>Imprimante</h3>
+  if(canPrint()) h += `<h3>Imprimante</h3>
   <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>${getPrinter().kind==="usb"?" (câble USB)":""}`:"Aucune imprimante choisie."}</div>
   <div class="row wrap"><button class="btn" data-act="pickprinter">Choisir l'imprimante</button><button class="btn" data-act="testprint">Imprimer un test</button></div>
   <label class="f" style="margin-top:10px">Largeur du papier<select id="paper"><option value="80" ${getPaper()===80?"selected":""}>80 mm (grande imprimante, Epson TM-T20III)</option><option value="58" ${getPaper()===58?"selected":""}>58 mm (petite imprimante)</option></select></label>
+  ${WINDOWS?`<label class="row" style="margin-top:10px;gap:8px"><input id="printserver" type="checkbox" style="width:auto" ${isPrintServer()?"checked":""} ${syncCfg()?"":"disabled"}> Imprimer ici les tickets envoyés par les téléphones et la tablette</label>
+  <div class="note">${syncCfg()?"Laissez la caisse ouverte sur cet ordinateur. Sur les téléphones, choisissez « Imprimante de l'ordinateur ».":"Reliez d'abord cet ordinateur au bar (Synchronisation, code de liaison) pour recevoir les tickets des téléphones."}</div>`:""}
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
   if(!db && SYNC_URL && canAdmin()){
     const c = syncCfg();
@@ -978,7 +1005,7 @@ function confirmPay(){
   }
   else cart = [];
   render(); showTicket(id, true);
-  if(NATIVE){ try{ if(localStorage.getItem("caisse-bar.autoprint")==="1") printTicket(t); }catch(e){} }
+  if(canPrint()){ try{ if(localStorage.getItem("caisse-bar.autoprint")==="1") printTicket(t); }catch(e){} }
 }
 function decStock(items, sign){
   const by = {}; items.forEach(l=>{ by[l.pid]=(by[l.pid]||0)+l.qty; });
@@ -1013,7 +1040,7 @@ function showTicket(id, fresh){
     <hr><div class="c">${esc(s.footer || "Merci de votre visite !")}</div>
   </div>
   <div class="form">
-    ${NATIVE?`<button class="btn ${fresh?"":"pri "}wide" data-printticket="${id}">Imprimer le ticket</button>`:""}
+    ${canPrint()?`<button class="btn ${fresh?"":"pri "}wide" data-printticket="${id}">Imprimer le ticket</button>`:""}
     ${fresh?`<button class="btn pri wide" data-act="close">Nouvelle vente</button>`:""}
     <div class="row"><button class="btn wide" data-copyticket="${id}">Copier le ticket</button><button class="btn wide" data-saveticket="${id}">Enregistrer</button></div>
     ${!fresh && !t.cancelled && canCost()?`<input id="cancelreason" placeholder="Motif de l'annulation (obligatoire)"><button class="btn danger wide" data-cancelticket="${id}">Annuler ce ticket</button>`:""}
@@ -1165,7 +1192,7 @@ document.addEventListener("click", e=>{
   if(d.ticket){ showTicket(d.ticket,false); return; }
   if(d.copyticket){ copyText(ticketText(S.tickets[d.copyticket])); return; }
   if(d.printticket){ printTicket(S.tickets[d.printticket]); return; }
-  if(d.printer){ setPrinter({address:d.printer, name:d.pname, kind:d.pkind||""}); if(d.pkind==="usb" || d.pepson || /epson|tm-t/i.test(d.pname||"")){ try{ localStorage.setItem("caisse-bar.paper","80"); }catch(_){} } toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
+  if(d.printer){ setPrinter({address:d.printer, name:d.pname, kind:d.pkind||""}); if(d.pkind==="pc"){ toast("Les tickets seront imprimés sur l'ordinateur."); closeModal(); render(); return; } if(d.pkind==="usb" || d.pepson || /epson|tm-t/i.test(d.pname||"")){ try{ localStorage.setItem("caisse-bar.paper","80"); }catch(_){} } toast(`Imprimante : ${d.pname||d.printer}`); closeModal(); render(); return; }
   if(d.saveticket){ const t=S.tickets[d.saveticket]; saveFile(`ticket-${t.no}.txt`, ticketText(t), "text/plain"); return; }
   if(d.cancelticket){ if(!canCost()) return;
     const reason = ($("#cancelreason").value||"").trim(); if(!reason){ toast("Indiquez le motif de l'annulation."); return; }
@@ -1284,11 +1311,12 @@ document.addEventListener("click", e=>{
       const start=at(a); let end=z?at(z):null; if(end!=null && end<=start) end=at(z,1);
       write("update","shifts",modalState.id,{name,start,end,day,editedBy:role,editedAt:Date.now()}); toast("Service corrigé."); closeModal(); render(); break; }
     case "delshift": { if(!canCost()) return; if(b.dataset.armed){ write("update","shifts",modalState.id,{deleted:true,editedBy:role,editedAt:Date.now()}); toast("Service supprimé."); closeModal(); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour supprimer"; } break; }
-    case "pickprinter": native({type:"listPrinters"}); break;
+    case "pickprinter": pickPrinter(); break;
     case "testprint": printTicket({no:"TEST", ts:Date.now(), items:[{qty:1,name:"Test d'impression éàç",price:700}], total:700, pay:"Espèces", received:1000, change:300}); break;
   }
 });
-document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } if(e.target.id==="paper"){ try{ localStorage.setItem("caisse-bar.paper", e.target.value); }catch(_){} toast(`Papier ${e.target.value} mm.`); } });
+document.addEventListener("change", e=>{ if(["lapp","lstart","lend"].includes(e.target.id)) locPreview(); if(e.target.id==="autoprint"){ try{ localStorage.setItem("caisse-bar.autoprint", e.target.checked?"1":"0"); }catch(_){} } if(e.target.id==="printserver"){ try{ localStorage.setItem("caisse-bar.printserver", e.target.checked?"1":"0"); }catch(_){} toast(e.target.checked?"Cet ordinateur imprimera les tickets des téléphones.":"Impression des tickets des téléphones arrêtée."); if(e.target.checked){ syncPull(); } }
+  if(e.target.id==="paper"){ try{ localStorage.setItem("caisse-bar.paper", e.target.value); }catch(_){} toast(`Papier ${e.target.value} mm.`); } });
 document.addEventListener("input", e=>{
   if(e.target.id==="recv") updRendu();
   if(["lapp","lstart","lend","lextra"].includes(e.target.id)) locPreview();
@@ -1302,7 +1330,9 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) flush()
 setInterval(()=>{ if(queue.length) flush(); }, 20000);
 
 /* ---------- démarrage ---------- */
-loadLocal(); render(); setSync();
+loadLocal();
+Object.keys(S.printq).forEach(id => { if(Date.now() - (S.printq[id].ts||0) > 2*86400000) delete S.printq[id]; }); // anciens envois d'impression : inutile de les garder
+render(); setSync();
 function askShiftOnOpen(){ // téléphone de caisse : proposer le début de service si personne n'est en service
   let dev = false; try{ dev = localStorage.getItem(SHIFTDEV_LS)==="1"; }catch(e){}
   if(dev && !openShifts().length && role==="staff" && $("#modal").hidden) showShiftStart(true);
@@ -1314,6 +1344,7 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) setTime
   try{ db = window.claude ? await window.claude.use("db") : null; }catch(e){ db = null; }
   if(db){ subscribe(); flush(); } else { setSync(); if(syncCfg()){ syncFlush(); syncPull(); } }
   setInterval(()=>{ if(!db && syncCfg()){ syncFlush(); syncPull(); } }, 20000);
+  setInterval(()=>{ if(!db && syncCfg() && isPrintServer()) syncPull(); }, 6000); // ordinateur imprimante : tickets des téléphones en quelques secondes
   document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && !db && syncCfg()) syncPull(); });
 })();
 </script>
