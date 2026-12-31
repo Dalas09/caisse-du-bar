@@ -128,6 +128,7 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:60
 .cash{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .update{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 16px 8px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);color:var(--fg);font-weight:600}
 .update .btn{flex:none}
+@media (orientation: landscape) and (min-width: 900px){.app{max-width:1180px}} /* tablette en paysage : plus de produits par ligne */
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}.prod:active{transform:none}}
 </style>
 
@@ -1278,7 +1279,7 @@ document.addEventListener("click", e=>{
     case "role": if(role==="staff") showPin(); else if(hasAdminPin()) lock(); else { tab="plus"; render(); toast("Créez d'abord votre code administrateur."); } break;
     case "lock": lock(); break;
     case "unlock": { const h=hashPin($("#pin").value.trim()); const s=pins();
-      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast("Code incorrect."); $("#pin").value=""; return; }
+      if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast(!syncCfg() && SYNC_URL ? "Code incorrect. Si le code a été changé sur un autre appareil, reliez d'abord celui-ci au bar." : "Code incorrect."); $("#pin").value=""; return; }
       unlocked = true; closeModal(); bumpIdle(); render(); toast(`Bienvenue, ${ROLE_NAMES[role]}.`); break; }
     case "setadmin": { if(!canAdmin()) return; const v=$("#newadmin").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
       if(pins().gestPin===hashPin(v) || pins().supPin===hashPin(v)){ toast("Choisissez un code différent des codes gérante et superviseure."); return; }
@@ -1393,6 +1394,13 @@ document.addEventListener("input", e=>{
   if(e.target.id==="pprice"||e.target.id==="pcost"){ const p=+($("#pprice").value||0), c=+($("#pcost").value||0); $("#peur").textContent = eur(p) + (c?` · marge ${fcfa(p-c)} par unité`:""); }
 });
 window.addEventListener("online", flush);
+// Touche « OK » / Entrée du clavier : valide le champ (tablette : le bouton peut être caché par le clavier).
+const ENTER_ACT = {pin:"unlock", barkey:"syncjoin", devname:"savedevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
+document.addEventListener("keydown", e=>{
+  if(e.key !== "Enter" || !e.target || !ENTER_ACT[e.target.id]) return;
+  const btn = document.querySelector(`[data-act="${ENTER_ACT[e.target.id]}"]`);
+  if(btn){ e.preventDefault(); btn.click(); }
+});
 document.addEventListener("visibilitychange", ()=>{ if(document.hidden) lock(); });
 ["click","input"].forEach(ev=>document.addEventListener(ev, ()=>{ if(role!=="staff") bumpIdle(); }, true));
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) flush(); });
