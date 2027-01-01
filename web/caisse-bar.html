@@ -322,7 +322,11 @@ function showUpdateHelp(){
 const DEVID_LS = "caisse-bar.devid", DEVNAME_LS = "caisse-bar.devname";
 function devId(){ let id = lsGet(DEVID_LS, ""); if(!id){ id = uid(); lsSet(DEVID_LS, id); } return id; }
 function devDefaultName(){ if(WINDOWS) return "Ordinateur"; const m = /Android [\d.]+; ([^;)]+?)(?: Build|\))/.exec(navigator.userAgent); return m ? m[1].trim() : "Téléphone"; }
-const devName = () => lsGet(DEVNAME_LS, "") || devDefaultName();
+/* Noms des appareils : choisis par l'administrateur (settings.main.devNames = {id: nom}, synchronisé), depuis n'importe lequel de ses appareils autorisés. */
+const devNames = () => { try{ return (S.settings.main||{}).devNames || {}; }catch(e){ return {}; } };
+const devName = () => devNames()[devId()] || lsGet(DEVNAME_LS, "") || devDefaultName();
+const devLabel = (id, d) => devNames()[id] || (d && d.name) || "Appareil";
+function setDevName(id, name){ write("set","settings","main",{...pins(), devNames:{...devNames(), [id]:name}}); if(id===devId()){ lsSet(DEVNAME_LS, name); heartbeat(); } }
 function heartbeat(){ // signe de vie toutes les minutes ; les autres appareils en déduisent s'il est en ligne
   if(db || !syncCfg()) return;
   write("set","devices",devId(),{name:devName(), kind:WINDOWS?"pc":NATIVE?"android":"web", version:APP_VERSION||"", pending:syncQ.length, role, printServer:isPrintServer(), ts:Date.now()});
@@ -337,7 +341,7 @@ function viewDevices(){
     return {id, d, seen, on: now - seen < 3*60*1000};
   }).sort((a,b)=> (b.on-a.on) || (b.seen-a.seen));
   return `<h3>Appareils</h3><div class="note">Code de liaison : <b class="num">${esc(syncCfg().bar.slice(0,5))}…</b> (il doit être le même partout). En ligne = signe de vie depuis moins de 3 minutes. Un appareil hors ligne garde ses ventes et les envoie au retour d'internet.</div>
-  <div class="list">${list.map(({id,d,seen,on})=>`<div class="li"><div class="main"><b><span class="dot ${on?"ok":""}" style="display:inline-block;margin-right:6px;${on?"":"background:var(--bad)"}"></span>${esc(d.name||"Appareil")}${id===me?" (cet appareil)":""}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}${d.version?" · version "+esc(d.version):""}${d.printServer?" · imprime les tickets":""}${d.pending?` · ${d.pending} en attente`:""}</small></div><div class="right">${on?"En ligne":"Hors ligne"}<br><small>${seen?agoTxt(now-seen):"jamais"}</small></div></div>`).join("") || `<div class="note">Aucun appareil pour l'instant.</div>`}</div>`;
+  ${canAdmin()?`<p class="note">Touchez un appareil pour changer son nom.</p>`:""}<div class="list">${list.map(({id,d,seen,on})=>`<${canAdmin()?`button data-devrename="${esc(id)}"`:"div"} class="li"><div class="main"><b><span class="dot ${on?"ok":""}" style="display:inline-block;margin-right:6px;${on?"":"background:var(--bad)"}"></span>${esc(devLabel(id,d))}${id===me?" (cet appareil)":""}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}${d.version?" · version "+esc(d.version):""}${d.printServer?" · imprime les tickets":""}${d.pending?` · ${d.pending} en attente`:""}</small></div><div class="right">${on?"En ligne":"Hors ligne"}<br><small>${seen?agoTxt(now-seen):"jamais"}</small></div></${canAdmin()?"button":"div"}>`).join("") || `<div class="note">Aucun appareil pour l'instant.</div>`}</div>`;
 }
 function viewAdminDevs(){
   if(!hasAdminPin()) return "";
@@ -350,8 +354,8 @@ function viewAdminDevs(){
   }
   const others = Object.entries(S.devices).filter(([id,d])=>d && !l.some(x=>x.id===id));
   h += `<div class="note">Le code administrateur marche <b>uniquement</b> sur ces appareils. Ailleurs (tablette, Q3 Pro, téléphones du personnel), il est refusé. Les codes superviseure et gérante marchent partout.</div>
-  <div class="list">${l.map(x=>`<div class="li"><div class="main"><b>${esc((S.devices[x.id]&&S.devices[x.id].name)||x.name||"Appareil")}${x.id===me?" (cet appareil)":""}</b><small>Autorisé</small></div><button class="btn sm danger" data-admdevdel="${esc(x.id)}">Retirer</button></div>`).join("")}</div>`;
-  if(others.length) h += `<p class="note" style="margin-top:10px">Autoriser un autre de vos appareils :</p><div class="list">${others.map(([id,d])=>`<div class="li"><div class="main"><b>${esc(d.name||"Appareil")}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}</small></div><button class="btn sm" data-admdevadd="${esc(id)}">Autoriser</button></div>`).join("")}</div>`;
+  <div class="list">${l.map(x=>`<div class="li"><div class="main"><b>${esc(devNames()[x.id]||(S.devices[x.id]&&S.devices[x.id].name)||x.name||"Appareil")}${x.id===me?" (cet appareil)":""}</b><small>Autorisé</small></div><button class="btn sm danger" data-admdevdel="${esc(x.id)}">Retirer</button></div>`).join("")}</div>`;
+  if(others.length) h += `<p class="note" style="margin-top:10px">Autoriser un autre de vos appareils :</p><div class="list">${others.map(([id,d])=>`<div class="li"><div class="main"><b>${esc(devLabel(id,d))}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}</small></div><button class="btn sm" data-admdevadd="${esc(id)}">Autoriser</button></div>`).join("")}</div>`;
   h += `<div class="row wrap" style="margin-top:10px"><button class="btn" data-act="admrescue">${pins().adminRescue?"Nouveau code de secours":"Créer un code de secours"}</button><button class="btn ghost" data-act="admdevoff">Autoriser tous les appareils</button></div>`;
   if(!pins().adminRescue) h += `<div class="note warn">Créez un code de secours : sans lui, si vous perdez vos deux appareils, personne ne pourra plus entrer comme administrateur.</div>`;
   return h;
@@ -1024,7 +1028,7 @@ function viewPlus(){
     <button class="btn pri wide" style="margin-bottom:10px" data-act="bulkcost">Saisir tous les prix d'achat (${ps.filter(p=>!p.cost).length} à remplir)</button>
     <div class="list">${ps.map(p=>`<button class="li" data-costedit="${p.id}"><div class="main"><b>${esc(p.name)}</b><small class="num">Vente ${fcfa(p.price)}</small></div><div class="right num">${p.cost?"achat "+fcfa(p.cost):"achat ?"}</div></button>`).join("")}</div>`;
   }
-  if(syncCfg()) h += `<h3>Nom de cet appareil</h3><div class="row"><input id="devname" value="${esc(devName())}" maxlength="40" placeholder="Ex. Tablette bar, Xiaomi Maelle"><button class="btn" data-act="savedevname">Enregistrer</button></div>`;
+  if(syncCfg() && canAdmin()) h += `<h3>Nom de cet appareil</h3><div class="row"><input id="devname" value="${esc(devName())}" maxlength="40" placeholder="Ex. Tablette bar, Xiaomi Maelle"><button class="btn" data-act="savedevname">Enregistrer</button></div>`;
   if(canSupervise()) h += viewTeam();
   if(canPrint()) h += `<h3>Imprimante</h3>
   <div class="note">${getPrinter()?`Imprimante choisie : <b>${esc(getPrinter().name||getPrinter().address)}</b>${getPrinter().kind==="usb"?" (câble USB)":""}`:"Aucune imprimante choisie."}</div>
@@ -1332,6 +1336,9 @@ document.addEventListener("click", e=>{
   if(d.discpct!==undefined){ const v = Math.round(modalState.subtotal*(+d.discpct)/100); $("#disc").value = v||""; setDiscount(v); return; }
   if(d.paymode){ modalState.mode=d.paymode; document.querySelectorAll("[data-paymode]").forEach(x=>x.setAttribute("aria-pressed",x===b)); $("#cashbox").hidden = d.paymode!=="Espèces"; return; }
   if(d.recv){ $("#recv").value=d.recv; updRendu(); return; }
+  if(d.devrename){ if(!canAdmin()) return; const x=S.devices[d.devrename];
+    openModal(`<h2>Nom de l'appareil</h2><p style="color:var(--muted)">${x&&x.kind==="pc"?"Ordinateur":"Android"}${x&&x.version?" · version "+esc(x.version):""}</p><div class="form"><input id="rdevname" value="${esc(devLabel(d.devrename,x))}" maxlength="40" placeholder="Ex. Tablette bar, Xiaomi Maelle"><button class="btn pri" data-act="saverdevname">Enregistrer</button></div>`, {id:d.devrename});
+    setTimeout(()=>{ const i=$("#rdevname"); if(i) i.focus(); }, 50); return; }
   if(d.admdevadd){ if(!canAdmin()) return; const x=S.devices[d.admdevadd]; setAdminDevs([...adminDevs().filter(y=>y.id!==d.admdevadd),{id:d.admdevadd, name:(x&&x.name)||"Appareil"}]); toast(`${(x&&x.name)||"Appareil"} peut utiliser le code administrateur.`); render(); return; }
   if(d.admdevdel){ if(!canAdmin()) return; const l=adminDevs(); if(l.length===1){ toast("C'est le dernier appareil autorisé. Touchez « Autoriser tous les appareils » pour enlever la limite."); return; }
     if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Touchez encore"; return; }
@@ -1451,7 +1458,8 @@ document.addEventListener("click", e=>{
     case "getupdate": showUpdateHelp(); break;
     case "syncinfo": showSyncInfo(); break;
     case "syncnow": closeModal(); syncFlush().then(syncPull).then(()=>toast(syncErr?"Toujours pas de connexion.":"Synchronisé.")); break;
-    case "savedevname": { const v=($("#devname").value||"").trim().slice(0,40); if(!v) return; lsSet(DEVNAME_LS, v); heartbeat(); toast("Nom enregistré."); render(); break; }
+    case "savedevname": { if(!canAdmin()) return; const v=($("#devname").value||"").trim().slice(0,40); if(!v) return; setDevName(devId(), v); toast("Nom enregistré."); render(); break; }
+    case "saverdevname": { if(!canAdmin()) return; const v=($("#rdevname").value||"").trim().slice(0,40); if(!v) return; setDevName(modalState.id, v); toast("Nom enregistré. Il s'affichera partout au prochain échange."); closeModal(); render(); break; }
     case "testprint": printTicket({no:"TEST", ts:Date.now(), items:[{qty:1,name:"Test d'impression éàç",price:700}], total:700, pay:"Espèces", received:1000, change:300}); break;
   }
 });
@@ -1465,7 +1473,7 @@ document.addEventListener("input", e=>{
 });
 window.addEventListener("online", flush);
 // Touche « OK » / Entrée du clavier : valide le champ (tablette : le bouton peut être caché par le clavier).
-const ENTER_ACT = {pin:"unlock", barkey:"syncjoin", devname:"savedevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
+const ENTER_ACT = {pin:"unlock", barkey:"syncjoin", devname:"savedevname", rdevname:"saverdevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
 document.addEventListener("keydown", e=>{
   if(e.key !== "Enter" || !e.target || !ENTER_ACT[e.target.id]) return;
   const btn = document.querySelector(`[data-act="${ENTER_ACT[e.target.id]}"]`);
