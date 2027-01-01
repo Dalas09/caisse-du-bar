@@ -339,6 +339,23 @@ function viewDevices(){
   return `<h3>Appareils</h3><div class="note">Code de liaison : <b class="num">${esc(syncCfg().bar.slice(0,5))}…</b> (il doit être le même partout). En ligne = signe de vie depuis moins de 3 minutes. Un appareil hors ligne garde ses ventes et les envoie au retour d'internet.</div>
   <div class="list">${list.map(({id,d,seen,on})=>`<div class="li"><div class="main"><b><span class="dot ${on?"ok":""}" style="display:inline-block;margin-right:6px;${on?"":"background:var(--bad)"}"></span>${esc(d.name||"Appareil")}${id===me?" (cet appareil)":""}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}${d.version?" · version "+esc(d.version):""}${d.printServer?" · imprime les tickets":""}${d.pending?` · ${d.pending} en attente`:""}</small></div><div class="right">${on?"En ligne":"Hors ligne"}<br><small>${seen?agoTxt(now-seen):"jamais"}</small></div></div>`).join("") || `<div class="note">Aucun appareil pour l'instant.</div>`}</div>`;
 }
+function viewAdminDevs(){
+  if(!hasAdminPin()) return "";
+  const l = adminDevs(), me = devId();
+  let h = `<h3>Appareils autorisés pour le code administrateur</h3>`;
+  if(!l.length){
+    h += `<div class="note">Pour l'instant, votre code administrateur marche sur <b>tous</b> les appareils. Vous pouvez le réserver à cet appareil, puis ajouter votre autre appareil (téléphone ou ordinateur).</div>`;
+    if(SYNC_URL && !db && !syncCfg()) return h + `<div class="note warn">Reliez d'abord ${WINDOWS?"cet ordinateur":"cet appareil"} au bar (Synchronisation, plus bas), pour que tous les appareils reçoivent ce réglage.</div>`;
+    return h + `<button class="btn pri wide" data-act="admdevon">Réserver le code administrateur à cet appareil</button>`;
+  }
+  const others = Object.entries(S.devices).filter(([id,d])=>d && !l.some(x=>x.id===id));
+  h += `<div class="note">Le code administrateur marche <b>uniquement</b> sur ces appareils. Ailleurs (tablette, Q3 Pro, téléphones du personnel), il est refusé. Les codes superviseure et gérante marchent partout.</div>
+  <div class="list">${l.map(x=>`<div class="li"><div class="main"><b>${esc((S.devices[x.id]&&S.devices[x.id].name)||x.name||"Appareil")}${x.id===me?" (cet appareil)":""}</b><small>Autorisé</small></div><button class="btn sm danger" data-admdevdel="${esc(x.id)}">Retirer</button></div>`).join("")}</div>`;
+  if(others.length) h += `<p class="note" style="margin-top:10px">Autoriser un autre de vos appareils :</p><div class="list">${others.map(([id,d])=>`<div class="li"><div class="main"><b>${esc(d.name||"Appareil")}</b><small>${d.kind==="pc"?"Ordinateur":d.kind==="android"?"Android":"Navigateur"}</small></div><button class="btn sm" data-admdevadd="${esc(id)}">Autoriser</button></div>`).join("")}</div>`;
+  h += `<div class="row wrap" style="margin-top:10px"><button class="btn" data-act="admrescue">${pins().adminRescue?"Nouveau code de secours":"Créer un code de secours"}</button><button class="btn ghost" data-act="admdevoff">Autoriser tous les appareils</button></div>`;
+  if(!pins().adminRescue) h += `<div class="note warn">Créez un code de secours : sans lui, si vous perdez vos deux appareils, personne ne pourra plus entrer comme administrateur.</div>`;
+  return h;
+}
 function showSyncInfo(){
   const c = syncCfg(); if(!c) return;
   const ok = lsGet(SYNCOK_LS, 0);
@@ -376,12 +393,27 @@ const canCost = () => role === "admin" || role === "gest" || role === "sup";
 const canSupervise = () => role === "admin" || role === "sup"; // patron et superviseure : contrôle des annulations, réductions et heures
 const ROLE_NAMES = {admin:"Administrateur", gest:"Gérante", sup:"Superviseure", staff:"Serveur"};
 let unlocked = false; // vrai seulement après un code correct
-function initRole(){ if(!unlocked) role = hasAdminPin() ? "staff" : "admin"; }
+/* Code administrateur réservé à certains appareils (settings.main.adminDevices = [{id,name}]). Liste vide = tous les appareils. */
+const adminDevs = () => (pins().adminDevices || []).filter(x => x && x.id);
+const adminHere = () => { const l = adminDevs(); return !l.length || l.some(x => x.id === devId()); };
+function setAdminDevs(list){ write("set","settings","main",{...pins(), adminDevices:list}); }
+function newRescue(){ const a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a, b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("").replace(/(.{4})(?=.)/g, "$1-"); }
+const normRescue = v => String(v||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+function showRescue(code){
+  openModal(`<h2>Votre code de secours</h2><p>Si vous perdez ou changez votre téléphone et votre ordinateur, ce code permet de retrouver l'accès administrateur sur un nouvel appareil (tapez-le à la place du code administrateur).</p>
+  <p style="font-size:1.5em;text-align:center;font-family:var(--f-mono);letter-spacing:1px"><b>${esc(code)}</b></p>
+  <div class="note warn"><b>Écrivez-le sur un papier et gardez-le chez vous.</b> Il ne sera plus jamais affiché. Ne le donnez à personne.</div>
+  <button class="btn pri wide" data-act="close">C'est noté</button>`);
+}
+function initRole(){
+  if(!unlocked) role = hasAdminPin() ? "staff" : "admin";
+  else if(role === "admin" && hasAdminPin() && !adminHere()){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; } // appareil retiré de la liste pendant qu'il était ouvert
+}
 function lock(){ if(hasAdminPin() && role !== "staff"){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; closeModal(); render(); toast("Application verrouillée."); } }
 function showPin(){
   openModal(`<h2>Entrer un code</h2><p style="color:var(--muted)">Code administrateur, superviseure ou gérante.</p>
   <div class="form"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Code">
-  <button class="btn pri" data-act="unlock">Déverrouiller</button></div>`, {kind:"pin"});
+  <button class="btn pri" data-act="unlock">Déverrouiller</button>${adminDevs().length && pins().adminRescue?`<button class="btn ghost sm" data-act="pintext">J'ai un code de secours (lettres)</button>`:""}</div>`, {kind:"pin"});
   setTimeout(()=>{ const i=$("#pin"); if(i) i.focus(); }, 50);
 }
 let idleT;
@@ -974,6 +1006,7 @@ function viewPlus(){
     <div class="row wrap"><button class="btn" data-act="setgest">Enregistrer le code gérante</button>${s.gestPin?`<button class="btn danger" data-act="delgest">Supprimer ce droit</button>`:""}</div>
     <label class="f">Code superviseure (comme la gérante, et en plus : contrôle des annulations, réductions et heures supplémentaires)<input id="newsup" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.supPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
     <div class="row wrap"><button class="btn" data-act="setsup">Enregistrer le code superviseure</button>${s.supPin?`<button class="btn danger" data-act="delsup">Supprimer ce droit</button>`:""}</div></div>
+    ${viewAdminDevs()}
     <h3>Mon établissement</h3>
     <div class="form"><label class="f">Nom affiché sur les tickets<input id="barname" value="${esc(s.barName||"")}" placeholder="Ex. Casa Bella"></label>
     <label class="f">Phrase en bas du ticket<input id="footer" value="${esc(s.footer||"")}" placeholder="Merci de votre visite !"></label>
@@ -1000,7 +1033,7 @@ function viewPlus(){
   ${WINDOWS?`<label class="row" style="margin-top:10px;gap:8px"><input id="printserver" type="checkbox" style="width:auto" ${isPrintServer()?"checked":""} ${syncCfg()?"":"disabled"}> Imprimer ici les tickets envoyés par les téléphones et la tablette</label>
   <div class="note">${syncCfg()?`Laissez la caisse ouverte sur cet ordinateur. Sur les téléphones, choisissez « Imprimante de l'ordinateur ».${isPrintServer()?(()=>{ const js=Object.values(S.printq).filter(j=>j&&j.ticket); const last=js.sort((a,b)=>jobTime(b)-jobTime(a))[0]; return `<br>Tickets reçus aujourd'hui : <b>${js.filter(j=>jobTime(j)>parseDay(dayKey(new Date())).getTime()).length}</b>${last?` · dernier ${agoTxt(Date.now()-jobTime(last))}, ${last.done?"imprimé":last.failed?"échec : "+esc(last.error||""):"en attente"}`:""}${getPrinter()?"":"<br><b>Choisissez l'imprimante ci-dessus.</b>"}`; })():""}`:"Reliez d'abord cet ordinateur au bar (Synchronisation, code de liaison) pour recevoir les tickets des téléphones."}</div>`:""}
   <label class="row" style="margin-top:10px;gap:8px"><input id="autoprint" type="checkbox" style="width:auto" ${(()=>{try{return localStorage.getItem("caisse-bar.autoprint")==="1"}catch(e){return false}})()?"checked":""}> Imprimer le ticket automatiquement à chaque encaissement</label>`;
-  if(!db && SYNC_URL && canAdmin()){
+  if(!db && SYNC_URL && canSupervise()){
     const c = syncCfg();
     const ici = WINDOWS ? "cet ordinateur" : "cet appareil";
     h += `<h3>Synchronisation entre appareils</h3>` + (c
@@ -1009,7 +1042,7 @@ function viewPlus(){
       : `<div class="note">Reliez tous vos appareils avec le même code de liaison pour partager les ventes et le stock. Il faut internet de temps en temps ; sans internet, la caisse continue de marcher et envoie les ventes plus tard.</div>
          <div class="form"><label class="f">Si un autre appareil est déjà relié, entrez son code de liaison (Réglages de cet appareil)<input id="barkey" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX"></label>
          <button class="btn pri" data-act="syncjoin">Rejoindre le bar</button>
-         <button class="btn ghost" data-act="syncnew">Aucun appareil n'est relié : créer un nouveau code</button></div>`);
+         ${canAdmin()?`<button class="btn ghost" data-act="syncnew">Aucun appareil n'est relié : créer un nouveau code</button>`:""}</div>`);
   }
   if(canAdmin()) h += `<h3>Sauvegarde</h3><div class="row wrap"><button class="btn" data-act="export">Exporter les ventes (tableur)</button></div>`;
   if(role!=="staff" && hasAdminPin()) h += `<button class="btn ghost wide" style="margin-top:16px" data-act="lock">Verrouiller (mode Serveur)</button>`;
@@ -1299,11 +1332,23 @@ document.addEventListener("click", e=>{
   if(d.discpct!==undefined){ const v = Math.round(modalState.subtotal*(+d.discpct)/100); $("#disc").value = v||""; setDiscount(v); return; }
   if(d.paymode){ modalState.mode=d.paymode; document.querySelectorAll("[data-paymode]").forEach(x=>x.setAttribute("aria-pressed",x===b)); $("#cashbox").hidden = d.paymode!=="Espèces"; return; }
   if(d.recv){ $("#recv").value=d.recv; updRendu(); return; }
+  if(d.admdevadd){ if(!canAdmin()) return; const x=S.devices[d.admdevadd]; setAdminDevs([...adminDevs().filter(y=>y.id!==d.admdevadd),{id:d.admdevadd, name:(x&&x.name)||"Appareil"}]); toast(`${(x&&x.name)||"Appareil"} peut utiliser le code administrateur.`); render(); return; }
+  if(d.admdevdel){ if(!canAdmin()) return; const l=adminDevs(); if(l.length===1){ toast("C'est le dernier appareil autorisé. Touchez « Autoriser tous les appareils » pour enlever la limite."); return; }
+    if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Touchez encore"; return; }
+    setAdminDevs(l.filter(y=>y.id!==d.admdevdel)); toast("Appareil retiré."); render(); return; }
   switch(d.act){
     case "close": closeModal(); break;
+    case "pintext": { const i=$("#pin"); if(i){ i.setAttribute("inputmode","text"); i.type="text"; i.placeholder="XXXX-XXXX-XXXX"; i.blur(); setTimeout(()=>i.focus(),50); } b.remove(); break; }
+    case "admdevon": { if(!canAdmin()) return; const code=newRescue(); write("set","settings","main",{...pins(), adminDevices:[{id:devId(), name:devName()}], adminRescue:hashPin(normRescue(code))}); heartbeat(); render(); showRescue(code); break; }
+    case "admdevoff": { if(!canAdmin()) return; if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Touchez encore : le code marchera partout"; return; } setAdminDevs([]); toast("Le code administrateur marche de nouveau sur tous les appareils."); render(); break; }
+    case "admrescue": { if(!canAdmin()) return; const code=newRescue(); write("set","settings","main",{...pins(), adminRescue:hashPin(normRescue(code))}); render(); showRescue(code); break; }
     case "role": if(role==="staff") showPin(); else if(hasAdminPin()) lock(); else { tab="plus"; render(); toast("Créez d'abord votre code administrateur."); } break;
     case "lock": lock(); break;
-    case "unlock": { const h=hashPin($("#pin").value.trim()); const s=pins();
+    case "unlock": { const raw=$("#pin").value.trim(), h=hashPin(raw); const s=pins();
+      if(s.adminRescue && normRescue(raw).length===12 && hashPin(normRescue(raw))===s.adminRescue){ // code de secours : accès administrateur et cet appareil est autorisé
+        const l=adminDevs().filter(x=>x.id!==devId()); if(l.length) setAdminDevs([...l,{id:devId(), name:devName()}]);
+        role="admin"; unlocked=true; closeModal(); bumpIdle(); tab="plus"; render(); toast("Accès administrateur retrouvé. Cet appareil est maintenant autorisé."); break; }
+      if(s.adminPin && h===s.adminPin && !adminHere()){ toast("Le code administrateur ne marche pas sur cet appareil. Utilisez votre téléphone ou votre ordinateur."); $("#pin").value=""; return; }
       if(s.adminPin && h===s.adminPin) role="admin"; else if(s.supPin && h===s.supPin) role="sup"; else if(s.gestPin && h===s.gestPin) role="gest"; else { toast(!syncCfg() && SYNC_URL ? "Code incorrect. Si le code a été changé sur un autre appareil, reliez d'abord celui-ci au bar." : "Code incorrect."); $("#pin").value=""; return; }
       unlocked = true; closeModal(); bumpIdle(); render(); toast(`Bienvenue, ${ROLE_NAMES[role]}.`); break; }
     case "setadmin": { if(!canAdmin()) return; const v=$("#newadmin").value.trim(); if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
@@ -1355,10 +1400,10 @@ document.addEventListener("click", e=>{
     case "newprod": if(!canAdmin()) return; showProdEdit(null); break;
     case "export": if(!canAdmin()) return; exportCSV(); break;
     case "syncnew": { if(!canAdmin()) return; if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Attention : un nouveau code crée un bar séparé. Touchez encore si aucun autre appareil n'est relié."; return; } lsSet(SYNC_LS, {bar:newBarKey()}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncStartAll(); toast(WINDOWS ? "Ordinateur relié." : "Appareil relié."); render(); break; }
-    case "syncjoin": { if(!canAdmin()) return; const k=($("#barkey").value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/(.{5})(?=.)/g,"$1-"); if(k.length<17){ toast("Le code de liaison a 15 caractères."); return; }
+    case "syncjoin": { if(!canSupervise()) return; const k=($("#barkey").value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/(.{5})(?=.)/g,"$1-"); if(k.length<17){ toast("Le code de liaison a 15 caractères."); return; }
       lsSet(SYNC_LS, {bar:k}); lsSet(SYNCLAST_LS, "1970-01-01T00:00:00Z"); syncQ=[]; lsSet(SYNCQ_LS, syncQ); toast("Récupération des ventes…");
       syncPull().then(()=>{ toast(syncErr ? "Connexion impossible. Vérifiez internet et le code." : (WINDOWS ? "Ordinateur relié." : "Appareil relié.") + " Les ventes s'affichent."); heartbeat(); render(); }); break; }
-    case "syncoff": { if(!canAdmin()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Appareil délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
+    case "syncoff": { if(!canSupervise()) return; if(b.dataset.armed){ lsSet(SYNC_LS, null); toast("Appareil délié."); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour délier"; } break; }
     case "newappart": if(!canAdmin()) return; showAppartEdit(null); break;
     case "saveappart": { if(!canAdmin()) return; const name=$("#aname").value.trim(), price=num("aprice"); if(!name||!price){ toast("Le nom et le prix de la nuit sont obligatoires."); return; }
       const data={name, dayPrice:price, weekDisc:Math.min(100,num("aweek")||0), monthDisc:Math.min(100,num("amonth")||0)};
