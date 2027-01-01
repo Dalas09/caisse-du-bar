@@ -395,6 +395,7 @@ const hasAdminPin = () => !!pins().adminPin;
 const canAdmin = () => role === "admin";
 const canCost = () => role === "admin" || role === "gest" || role === "sup";
 const canSupervise = () => role === "admin" || role === "sup"; // patron et superviseure : contrôle des annulations, réductions et heures
+const canSeeAll = () => role === "admin" || role === "sup"; // tout le chiffre d'affaires ; les autres ne voient que leur chiffre du jour
 const ROLE_NAMES = {admin:"Administrateur", gest:"Gérante", sup:"Superviseure", staff:"Serveur"};
 let unlocked = false; // vrai seulement après un code correct
 /* Code administrateur réservé à certains appareils (settings.main.adminDevices = [{id,name}]). Liste vide = tous les appareils. */
@@ -589,13 +590,14 @@ function render(){
   const nTabs = Object.keys(S.tabs).length;
   $("#tabcount").innerHTML = nTabs ? `<span class="badge-n">${nTabs}</span>` : "";
   const v = $("#view"); const st = v.scrollTop;
-  v.innerHTML = ((tab==="chiffres" || tab==="loc") && role==="staff") ? viewLocked()
+  v.innerHTML = (tab==="chiffres" && !canSeeAll()) ? viewMine()
+    : (tab==="loc" && role==="staff") ? viewLocked()
     : ({caisse:viewCaisse, tables:viewTables, stock:viewStock, chiffres:viewChiffres, loc:viewLoc, plus:viewPlus})[tab]();
   v.scrollTop = st;
 }
 
 function viewLocked(){
-  return `<div class="empty"><p><b>Réservé au patron, à la superviseure et à la gérante.</b></p><p>Le chiffre d'affaires et les locations s'affichent après avoir entré un code.</p><button class="btn pri" data-act="role">Entrer un code</button></div>`;
+  return `<div class="empty"><p><b>Réservé au patron, à la superviseure et à la gérante.</b></p><p>Les locations s'affichent après avoir entré un code.</p><button class="btn pri" data-act="role">Entrer un code</button></div>`;
 }
 function installNote(){
   if(!canAdmin()) return `<div class="empty">La carte n'est pas encore installée. Demandez à l'administrateur de l'installer.</div>`;
@@ -635,6 +637,10 @@ const shifts = () => Object.entries(S.shifts).map(([id,x])=>({id,...x})).filter(
 const openShifts = () => shifts().filter(x=>!x.end).sort((a,b)=>a.start-b.start);
 const shiftMs = x => Math.max(0, (x.end || Date.now()) - x.start);
 const fmtDur = ms => { const m = Math.round(ms/60000); return `${Math.floor(m/60)} h ${pad(m%60)}`; };
+const MYSHIFTS_LS = "caisse-bar.myshifts"; // services commencés sur cet appareil : c'est la personne qui encaisse ici
+const myShiftIds = () => { try{ return JSON.parse(localStorage.getItem(MYSHIFTS_LS)||"[]"); }catch(e){ return []; } };
+const myOpenShifts = () => { const ids = myShiftIds(); return openShifts().filter(x=>ids.includes(x.id)); };
+const sellerChoices = () => { const m = myOpenShifts(); return (m.length ? m : openShifts()).map(x=>x.name); };
 const staffNames = () => [...new Set(shifts().sort((a,b)=>b.start-a.start).map(x=>x.name))];
 function serviceBar(){
   const op = openShifts();
@@ -654,8 +660,8 @@ function showShiftStart(auto){
 function startShift(name){
   name = (name||"").trim(); if(!name){ toast("Indiquez le prénom."); return; }
   if(openShifts().some(x=>x.name.toLowerCase()===name.toLowerCase())){ toast(`${name} est déjà en service.`); return; }
-  const now = Date.now(); write("set","shifts",uid(),{name, start:now, end:null, day:dayKey(new Date(now))});
-  try{ localStorage.setItem(SHIFTDEV_LS, "1"); }catch(e){}
+  const now = Date.now(), sid = uid(); write("set","shifts",sid,{name, start:now, end:null, day:dayKey(new Date(now))});
+  try{ localStorage.setItem(SHIFTDEV_LS, "1"); const live = openShifts().map(x=>x.id); localStorage.setItem(MYSHIFTS_LS, JSON.stringify([...myShiftIds().filter(i=>live.includes(i)), sid])); localStorage.setItem(SELLER_LS, name); }catch(e){}
   closeModal(); toast(`Bon service, ${name} ! Début à ${fmtTime(now)}.`); render();
 }
 function showShiftEdit(id){
@@ -943,6 +949,32 @@ function showAddLCharge(){
   <button class="btn pri" data-act="savelcharge">Enregistrer</button></div>`, {kind:"lcharge"});
 }
 
+/* --- chiffre du jour de chacun (serveurs et gérante) : seulement la personne en service sur cet appareil --- */
+const SELLER_LS = "caisse-bar.lastseller";
+function sellerStats(name, day){
+  const k = slug(name||"");
+  const tks = Object.entries(S.tickets).map(([id,t])=>({id,...t})).filter(t=>t.day===day && !t.cancelled
+    && (t.seller !== undefined ? slug(t.seller||"")===k : slug(t.staff||"")===k)).sort((x,y)=>x.ts-y.ts); // anciens tickets : seulement si la personne était seule en service
+  return {tks, ca: tks.reduce((s,t)=>s+t.total,0)};
+}
+function viewMine(){
+  const day = dayKey(new Date());
+  const mine = myOpenShifts();
+  let h = `<h2>Mon chiffre du jour</h2><p class="note" style="margin-top:-6px">${esc(fmtDay(new Date()))}. Le chiffre d'affaires complet est réservé au patron et à la superviseure.</p>`;
+  if(!mine.length){
+    h += `<div class="empty"><p><b>Commencez votre service pour voir votre chiffre du jour.</b></p><p>Dans la Caisse, touchez « Commencer mon service » sur cet appareil. Vos ventes sont comptées à votre nom.</p><button class="btn pri" data-tab="caisse">Aller à la Caisse</button>${role==="staff"?`<button class="btn ghost" data-act="role">Entrer un code</button>`:""}</div>`;
+  }
+  mine.forEach(x=>{
+    const st = sellerStats(x.name, day), n = st.tks.length;
+    h += `<h3>${esc(x.name)}</h3><div class="kpis">
+      <div class="kpi big"><div class="l">Mon chiffre d'affaires aujourd'hui</div><div class="v num">${fcfa(st.ca)}</div><div class="s num">${eur(st.ca)}</div></div>
+      <div class="kpi"><div class="l">Tickets</div><div class="v num">${n}</div><div class="s num">En service depuis ${fmtTime(x.start)}</div></div></div>`;
+    h += n ? `<div class="list">${st.tks.slice().reverse().map(t=>`<button class="li" data-ticket="${t.id}"><div class="main"><b>N° ${esc(t.no)}${t.table?" · "+esc(t.table):""}</b><small>${fmtTime(t.ts)} · ${esc(t.pay)}</small></div><div class="right num">${fcfa(t.total)}</div></button>`).join("")}</div>`
+      : `<div class="note">Aucune vente à votre nom aujourd'hui.</div>`;
+  });
+  return h;
+}
+
 function viewChiffres(){
   const {from,to,label} = periodRange();
   const st = stats(from,to);
@@ -1006,9 +1038,9 @@ function viewPlus(){
     h += `<h3>Codes d'accès</h3>
     <div class="form"><label class="f">${hasAdminPin()?"Changer le code administrateur":"Code administrateur (4 chiffres ou plus)"}<input id="newadmin" type="password" inputmode="numeric" autocomplete="off"></label>
     <button class="btn" data-act="setadmin">Enregistrer le code administrateur</button>
-    <label class="f">Code gérante (prix d'achat, réductions, annulation de tickets, chiffre d'affaires ; ne change pas les prix de vente)<input id="newgest" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.gestPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
+    <label class="f">Code gérante (prix d'achat, réductions, annulation de tickets, son propre chiffre du jour ; ne voit pas le chiffre d'affaires complet ni ne change les prix de vente)<input id="newgest" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.gestPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
     <div class="row wrap"><button class="btn" data-act="setgest">Enregistrer le code gérante</button>${s.gestPin?`<button class="btn danger" data-act="delgest">Supprimer ce droit</button>`:""}</div>
-    <label class="f">Code superviseure (comme la gérante, et en plus : contrôle des annulations, réductions et heures supplémentaires)<input id="newsup" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.supPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
+    <label class="f">Code superviseure (comme la gérante, et en plus : tout le chiffre d'affaires, contrôle des annulations, réductions et heures supplémentaires)<input id="newsup" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.supPin?"Un code est déjà actif":"Aucun code pour l'instant"}"></label>
     <div class="row wrap"><button class="btn" data-act="setsup">Enregistrer le code superviseure</button>${s.supPin?`<button class="btn danger" data-act="delsup">Supprimer ce droit</button>`:""}</div></div>
     ${viewAdminDevs()}
     <h3>Mon établissement</h3>
@@ -1092,6 +1124,9 @@ function showPay(items, tabId, partial, client){
   ${canCost()?`<h3>Réduction</h3><div class="row wrap">${[5,10,20].map(x=>`<button class="btn sm" data-discpct="${x}">${x} %</button>`).join("")}<button class="btn sm ghost" data-discpct="0">Aucune</button></div>
   <div class="form" style="margin-top:8px"><div class="two"><input id="disc" type="number" inputmode="numeric" min="0" placeholder="Réduction (F)"><input id="discreason" placeholder="Motif (ex. client fidèle)"></div></div>`:""}
   <div class="form" style="margin-top:12px"><label class="f">Nom du client (facultatif, imprimé sur le ticket)<input id="client" value="${esc(client||"")}" placeholder="Ex. Jean, Mme Ndong…"></label></div>
+  ${(()=>{ const ns = sellerChoices(); if(ns.length<2) return ""; let last=""; try{ last=localStorage.getItem(SELLER_LS)||""; }catch(e){}
+    const cur = ns.includes(last) ? last : ns[0];
+    return `<h3>Encaissé par</h3><div class="seg" id="sellerseg">${ns.map(n=>`<button data-seller="${esc(n)}" aria-pressed="${n===cur}">${esc(n)}</button>`).join("")}</div>`; })()}
   <h3>Mode de paiement</h3>
   <div class="seg" id="paymode">${["Espèces","Mobile Money","Carte"].map((m,i)=>`<button data-paymode="${m}" aria-pressed="${i===0}">${m}</button>`).join("")}</div>
   <div id="cashbox"><h3>Montant reçu</h3><div class="cash">${sugg.map(s=>`<button class="btn" data-recv="${s}"><span class="num">${fcfa(s)}</span></button>`).join("")}</div>
@@ -1113,6 +1148,12 @@ function nextTicketNo(day){
   const n = Object.values(S.tickets).filter(t=>t.day===day).length + 1;
   return `${day.slice(8,10)}${day.slice(5,7)}-${String(n).padStart(3,"0")}`;
 }
+function pickSeller(st){
+  const ns = sellerChoices(); if(!ns.length) return null;
+  if(st.seller && ns.includes(st.seller)) return st.seller;
+  const b = document.querySelector('[data-seller][aria-pressed="true"]'); if(b && ns.includes(b.dataset.seller)) return b.dataset.seller;
+  return ns[0];
+}
 function confirmPay(){
   const st = modalState; const now = new Date(); const day = dayKey(now);
   const recv = st.mode==="Espèces" ? (+($("#recv").value||0)) : st.total;
@@ -1120,7 +1161,7 @@ function confirmPay(){
   const id = uid();
   const t = {no: nextTicketNo(day), day, ts: now.getTime(), items: st.items.map(l=>({pid:l.pid,name:l.name,price:l.price,cost:l.cost||0,qty:l.qty})),
     subtotal: st.subtotal, discount: st.discount||0, discountBy: st.discount ? role : null, discountReason: st.discount ? (($("#discreason")||{}).value||"").trim() || null : null,
-    total: st.total, pay: st.mode, received: recv, change: recv - st.total, table: st.tabId ? S.tabs[st.tabId].name : null, client: ($("#client").value||"").trim() || null, staff: openShifts().map(x=>x.name).join(", ") || null};
+    total: st.total, pay: st.mode, received: recv, change: recv - st.total, table: st.tabId ? S.tabs[st.tabId].name : null, client: ($("#client").value||"").trim() || null, staff: openShifts().map(x=>x.name).join(", ") || null, seller: pickSeller(st)};
   write("set","tickets",id,t);
   decStock(t.items, -1);
   if(st.tabId){
@@ -1306,7 +1347,8 @@ document.addEventListener("click", e=>{
     else { b.dataset.armed="1"; b.querySelector(".right").innerHTML=`<span class="pill out">Touchez encore pour supprimer</span>`; }
     return; }
   if(d.shiftend){ const x=S.shifts[d.shiftend]; if(!x) return;
-    if(b.dataset.armed){ const now=Date.now(); write("update","shifts",d.shiftend,{end:now}); toast(`Fin de service pour ${x.name} : ${fmtDur(now-x.start)}.`); render(); }
+    if(b.dataset.armed){ const now=Date.now(); const mine = myShiftIds().includes(d.shiftend) || canSeeAll(); write("update","shifts",d.shiftend,{end:now});
+      toast(`Fin de service pour ${x.name} : ${fmtDur(now-x.start)}.` + (mine ? ` Son chiffre du jour : ${fcfa(sellerStats(x.name, dayKey(new Date(x.start))).ca)}.` : "")); render(); }
     else { b.dataset.armed="1"; b.textContent="Confirmer la fin"; setTimeout(()=>{ if(b.isConnected){ delete b.dataset.armed; b.textContent="Fin de service"; } }, 5000); }
     return; }
   if(d.shiftedit){ if(canCost()) showShiftEdit(d.shiftedit); return; }
@@ -1334,6 +1376,7 @@ document.addEventListener("click", e=>{
     if(period.mode==="jour") r.setDate(r.getDate()+s); else if(period.mode==="semaine") r.setDate(r.getDate()+7*s); else { r.setDate(1); r.setMonth(r.getMonth()+s); }
     period.ref=r; render(); return; }
   if(d.discpct!==undefined){ const v = Math.round(modalState.subtotal*(+d.discpct)/100); $("#disc").value = v||""; setDiscount(v); return; }
+  if(d.seller!==undefined){ modalState.seller=d.seller; try{ localStorage.setItem(SELLER_LS, d.seller); }catch(e){} document.querySelectorAll("[data-seller]").forEach(x=>x.setAttribute("aria-pressed",x===b)); return; }
   if(d.paymode){ modalState.mode=d.paymode; document.querySelectorAll("[data-paymode]").forEach(x=>x.setAttribute("aria-pressed",x===b)); $("#cashbox").hidden = d.paymode!=="Espèces"; return; }
   if(d.recv){ $("#recv").value=d.recv; updRendu(); return; }
   if(d.devrename){ if(!canAdmin()) return; const x=S.devices[d.devrename];
