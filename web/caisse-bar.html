@@ -414,7 +414,7 @@ function initRole(){
   if(!unlocked) role = hasAdminPin() ? "staff" : "admin";
   else if(role === "admin" && hasAdminPin() && !adminHere()){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; } // appareil retiré de la liste pendant qu'il était ouvert
 }
-function lock(){ if(hasAdminPin() && role !== "staff"){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; closeModal(); render(); toast("Application verrouillée."); } }
+function lock(){ mineWho = null; if(hasAdminPin() && role !== "staff"){ role = "staff"; unlocked = false; if(tab==="chiffres" || tab==="plus") tab = "caisse"; closeModal(); render(); toast("Application verrouillée."); } }
 function showPin(){
   openModal(`<h2>Entrer un code</h2><p style="color:var(--muted)">Code administrateur, superviseure ou gérante.</p>
   <div class="form"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Code">
@@ -637,6 +637,35 @@ const shifts = () => Object.entries(S.shifts).map(([id,x])=>({id,...x})).filter(
 const openShifts = () => shifts().filter(x=>!x.end).sort((a,b)=>a.start-b.start);
 const shiftMs = x => Math.max(0, (x.end || Date.now()) - x.start);
 const fmtDur = ms => { const m = Math.round(ms/60000); return `${Math.floor(m/60)} h ${pad(m%60)}`; };
+/* codes personnels : chacun choisit le sien une fois ; ensuite seul l'administrateur peut l'effacer */
+const staffPins = () => (S.settings.main && S.settings.main.staffPins) || {}; // {slug: {name, h}}
+const staffPin = name => staffPins()[slug(name||"")];
+function setStaffPin(name, h){ const all = {...staffPins()}; if(h) all[slug(name)] = {name, h}; else delete all[slug(name)]; write("set","settings","main",{...pins(), staffPins:all}); }
+function askStaffPin(name, then){ // then = "shift" (commencer le service) ou "mine" (voir son chiffre)
+  name = (name||"").trim(); if(!name){ toast("Indiquez le prénom."); return; }
+  if(then==="shift" && openShifts().some(x=>x.name.toLowerCase()===name.toLowerCase())){ toast(`${name} est déjà en service.`); return; }
+  const has = !!staffPin(name);
+  openModal(`<h2>${esc(name)}</h2>
+  <p style="color:var(--muted)">${has?"Entrez votre code personnel.":"Choisissez votre code personnel (4 chiffres ou plus). Il servira à commencer votre service et à voir votre chiffre du jour. <b>Vous ne pourrez plus le changer vous-même</b> : seul le patron peut l'effacer."}</p>
+  <div class="form"><input id="spin" type="password" inputmode="numeric" autocomplete="off" placeholder="${has?"Mon code":"Nouveau code"}">
+  ${has?"":`<input id="spin2" type="password" inputmode="numeric" autocomplete="off" placeholder="Répétez le code">`}
+  <button class="btn pri" data-act="spinok">${then==="shift"?"Commencer le service":"Voir mon chiffre"}</button>
+  ${has?`<p class="note">Code oublié ? Demandez au patron de l'effacer, puis choisissez-en un nouveau.</p>`:""}</div>`, {kind:"spin", name, then});
+  setTimeout(()=>{ const i=$("#spin"); if(i) i.focus(); }, 50);
+}
+function checkStaffPin(){
+  const st = modalState; const v = ($("#spin").value||"").trim(); const cur = staffPin(st.name);
+  if(cur){ if(hashPin(v)!==cur.h){ toast("Code incorrect."); $("#spin").value=""; return; } }
+  else {
+    if(!/^\d{4,}$/.test(v)){ toast("Le code doit avoir au moins 4 chiffres."); return; }
+    if(v !== ($("#spin2").value||"").trim()){ toast("Les deux codes ne sont pas pareils."); return; }
+    setStaffPin(st.name, hashPin(v));
+  }
+  if(st.then==="shift") startShift(st.name);
+  else { mineWho = st.name; bumpMine(); closeModal(); render(); }
+}
+let mineWho = null, mineT; // personne dont le chiffre du jour est affiché ; se referme après 2 minutes ou en quittant Chiffres
+function bumpMine(){ clearTimeout(mineT); mineT = setTimeout(()=>{ mineWho = null; if(tab==="chiffres") render(); }, 2*60*1000); }
 const MYSHIFTS_LS = "caisse-bar.myshifts"; // services commencés sur cet appareil : c'est la personne qui encaisse ici
 const myShiftIds = () => { try{ return JSON.parse(localStorage.getItem(MYSHIFTS_LS)||"[]"); }catch(e){ return []; } };
 const myOpenShifts = () => { const ids = myShiftIds(); return openShifts().filter(x=>ids.includes(x.id)); };
@@ -753,6 +782,12 @@ function viewTeam(){
   let h = `<h3>Équipe et horaires</h3><div class="note">Les horaires servent à calculer les heures supplémentaires. Le tarif de l'heure supplémentaire est facultatif.</div>
   <div class="list">${team().map((m,i)=>`<button class="li" data-teamedit="${i}"><div class="main"><b>${esc(m.name)}</b><small>${esc(m.job||"")}${m.job?" · ":""}${esc(planLabel(m))}</small></div><div class="right num">${m.rate?fcfa(m.rate)+"/h sup.":""}</div></button>`).join("")}</div>
   <div class="row wrap" style="margin-top:10px"><button class="btn" data-teamedit="new">Ajouter une personne</button></div>`;
+  const sp = Object.entries(staffPins());
+  h += `<h3>Codes personnels</h3><div class="note">Chaque personne choisit son code à son premier service. Elle ne peut pas le changer seule${canAdmin()?" : effacez-le ici si elle l'a oublié, elle en choisira un nouveau":" : seul le patron peut l'effacer"}.</div>`;
+  h += sp.length ? `<div class="list">${sp.map(([k,v])=>`<div class="li"><div class="main"><b>${esc(v.name)}</b><small>Code choisi</small></div>${canAdmin()?`<button class="btn sm danger" data-spinreset="${esc(k)}">Effacer le code</button>`:""}</div>`).join("")}</div>`
+    : `<div class="note">Personne n'a encore choisi de code.</div>`;
+  const noCode = team().filter(m=>!staffPin(m.name)).map(m=>m.name);
+  if(sp.length && noCode.length) h += `<p class="note">Pas encore de code : ${noCode.map(esc).join(", ")}.</p>`;
   return h;
 }
 function showTeamEdit(i){
@@ -959,19 +994,22 @@ function sellerStats(name, day){
 }
 function viewMine(){
   const day = dayKey(new Date());
-  const mine = myOpenShifts();
   let h = `<h2>Mon chiffre du jour</h2><p class="note" style="margin-top:-6px">${esc(fmtDay(new Date()))}. Le chiffre d'affaires complet est réservé au patron et à la superviseure.</p>`;
-  if(!mine.length){
-    h += `<div class="empty"><p><b>Commencez votre service pour voir votre chiffre du jour.</b></p><p>Dans la Caisse, touchez « Commencer mon service » sur cet appareil. Vos ventes sont comptées à votre nom.</p><button class="btn pri" data-tab="caisse">Aller à la Caisse</button>${role==="staff"?`<button class="btn ghost" data-act="role">Entrer un code</button>`:""}</div>`;
+  if(!mineWho){
+    const names = [...new Set([...myOpenShifts(), ...openShifts()].map(x=>x.name))];
+    h += `<div class="empty"><p><b>Qui êtes-vous ?</b></p><p>Touchez votre prénom puis entrez votre code personnel.</p>
+      ${names.length?`<div class="chips" style="flex-wrap:wrap;justify-content:center">${names.map(n=>`<button class="chip" data-minename="${esc(n)}">${esc(n)}</button>`).join("")}</div>`
+        :`<p>Personne n'est en service. Dans la Caisse, touchez « Commencer mon service ».</p><button class="btn pri" data-tab="caisse">Aller à la Caisse</button>`}
+      ${role==="staff"?`<button class="btn ghost" data-act="role">Entrer un code patron ou superviseure</button>`:""}</div>`;
+    return h;
   }
-  mine.forEach(x=>{
-    const st = sellerStats(x.name, day), n = st.tks.length;
-    h += `<h3>${esc(x.name)}</h3><div class="kpis">
-      <div class="kpi big"><div class="l">Mon chiffre d'affaires aujourd'hui</div><div class="v num">${fcfa(st.ca)}</div><div class="s num">${eur(st.ca)}</div></div>
-      <div class="kpi"><div class="l">Tickets</div><div class="v num">${n}</div><div class="s num">En service depuis ${fmtTime(x.start)}</div></div></div>`;
-    h += n ? `<div class="list">${st.tks.slice().reverse().map(t=>`<button class="li" data-ticket="${t.id}"><div class="main"><b>N° ${esc(t.no)}${t.table?" · "+esc(t.table):""}</b><small>${fmtTime(t.ts)} · ${esc(t.pay)}</small></div><div class="right num">${fcfa(t.total)}</div></button>`).join("")}</div>`
-      : `<div class="note">Aucune vente à votre nom aujourd'hui.</div>`;
-  });
+  const st = sellerStats(mineWho, day), n = st.tks.length;
+  h += `<h3>${esc(mineWho)}</h3><div class="kpis">
+    <div class="kpi big"><div class="l">Mon chiffre d'affaires aujourd'hui</div><div class="v num">${fcfa(st.ca)}</div><div class="s num">${eur(st.ca)}</div></div>
+    <div class="kpi"><div class="l">Tickets</div><div class="v num">${n}</div><div class="s num">Panier moyen ${fcfa(n?st.ca/n:0)}</div></div></div>`;
+  h += n ? `<div class="list">${st.tks.slice().reverse().map(t=>`<button class="li" data-ticket="${t.id}"><div class="main"><b>N° ${esc(t.no)}${t.table?" · "+esc(t.table):""}</b><small>${fmtTime(t.ts)} · ${esc(t.pay)}</small></div><div class="right num">${fcfa(t.total)}</div></button>`).join("")}</div>`
+    : `<div class="note">Aucune vente à votre nom aujourd'hui.</div>`;
+  h += `<button class="btn ghost wide" style="margin-top:12px" data-act="minehide">Cacher mon chiffre</button>`;
   return h;
 }
 
@@ -1323,7 +1361,7 @@ document.addEventListener("click", e=>{
   const b = e.target.closest("button, [data-scrim], #sync"); if(!b) return;
   if(b.hasAttribute("data-scrim")){ if(e.target===b) closeModal(); return; }
   const d = b.dataset;
-  if(d.tab){ tab=d.tab; try{history.replaceState(null,"","#"+tab);}catch(_){} closeModal(); render(); $("#view").scrollTop=0; return; }
+  if(d.tab){ if(d.tab!=="chiffres") mineWho=null; tab=d.tab; try{history.replaceState(null,"","#"+tab);}catch(_){} closeModal(); render(); $("#view").scrollTop=0; return; }
   if(d.cat){ cat=d.cat; render(); return; }
   if(d.add){ const p={id:d.add,...S.products[d.add]}; if(p.priceMax) askPrice(p); else addToCart(p,p.price); return; }
   if(d.pickprice){ const p={id:modalState.pid,...S.products[modalState.pid]}; closeModal(); addToCart(p,+d.pickprice); return; }
@@ -1337,7 +1375,9 @@ document.addEventListener("click", e=>{
     const st=modalState, i=+(d.spinc ?? d.spdec), max=S.tabs[st.id].items[i].qty; const c=$("#splitclient").value;
     st.picks[i]=Math.max(0,Math.min(max, st.picks[i]+(d.spinc!==undefined?1:-1))); modalState.client=c; showSplit(st.id, st.picks); return;
   }
-  if(d.shiftname!==undefined){ startShift(d.shiftname); return; }
+  if(d.shiftname!==undefined){ askStaffPin(d.shiftname, "shift"); return; }
+  if(d.minename!==undefined){ askStaffPin(d.minename, "mine"); return; }
+  if(d.spinreset!==undefined){ if(!canAdmin()) return; if(!b.dataset.armed){ b.dataset.armed="1"; b.textContent="Toucher encore pour effacer"; return; } const e=staffPins()[d.spinreset]; const all={...staffPins()}; delete all[d.spinreset]; write("set","settings","main",{...pins(), staffPins:all}); toast(`Code de ${e?e.name:""} effacé. Cette personne en choisira un nouveau à son prochain service.`); render(); return; }
   if(d.otname!==undefined){ $("#otname").value = d.otname; document.querySelectorAll("[data-otname]").forEach(x=>x.setAttribute("aria-pressed", x===b)); return; }
   if(d.tmday!==undefined){ b.setAttribute("aria-pressed", b.getAttribute("aria-pressed")!=="true"); return; }
   if(d.teamedit!==undefined){ if(canSupervise()) showTeamEdit(d.teamedit); return; }
@@ -1347,7 +1387,7 @@ document.addEventListener("click", e=>{
     else { b.dataset.armed="1"; b.querySelector(".right").innerHTML=`<span class="pill out">Touchez encore pour supprimer</span>`; }
     return; }
   if(d.shiftend){ const x=S.shifts[d.shiftend]; if(!x) return;
-    if(b.dataset.armed){ const now=Date.now(); const mine = myShiftIds().includes(d.shiftend) || canSeeAll(); write("update","shifts",d.shiftend,{end:now});
+    if(b.dataset.armed){ const now=Date.now(); const mine = canSeeAll(); write("update","shifts",d.shiftend,{end:now});
       toast(`Fin de service pour ${x.name} : ${fmtDur(now-x.start)}.` + (mine ? ` Son chiffre du jour : ${fcfa(sellerStats(x.name, dayKey(new Date(x.start))).ca)}.` : "")); render(); }
     else { b.dataset.armed="1"; b.textContent="Confirmer la fin"; setTimeout(()=>{ if(b.isConnected){ delete b.dataset.armed; b.textContent="Fin de service"; } }, 5000); }
     return; }
@@ -1490,7 +1530,9 @@ document.addEventListener("click", e=>{
       const list=team().map(x=>({...x})); if(modalState.i==="new") list.push(m); else list[+modalState.i]=m;
       saveTeam(list); toast("Équipe enregistrée."); closeModal(); render(); break; }
     case "delteam": { if(!canSupervise()) return; if(b.dataset.armed){ const list=team().filter((_,j)=>j!==+modalState.i); saveTeam(list); toast("Retiré de l'équipe."); closeModal(); render(); } else { b.dataset.armed="1"; b.textContent="Touchez encore pour retirer"; } break; }
-    case "shiftgo": startShift($("#shiftname").value); break;
+    case "shiftgo": askStaffPin($("#shiftname").value, "shift"); break;
+    case "spinok": checkStaffPin(); break;
+    case "minehide": mineWho = null; render(); break;
     case "saveshift": { if(!canCost()) return; const name=$("#sename").value.trim(), day=$("#seday").value, a=$("#sestart").value, z=$("#seend").value;
       if(!name||!day||!a){ toast("Le prénom, la date et le début sont obligatoires."); return; }
       const [y,mo,dd]=day.split("-").map(Number), at=(hm,plus)=>{ const [hh,mm]=hm.split(":").map(Number); return new Date(y,mo-1,dd+(plus||0),hh,mm).getTime(); };
@@ -1516,7 +1558,7 @@ document.addEventListener("input", e=>{
 });
 window.addEventListener("online", flush);
 // Touche « OK » / Entrée du clavier : valide le champ (tablette : le bouton peut être caché par le clavier).
-const ENTER_ACT = {pin:"unlock", barkey:"syncjoin", devname:"savedevname", rdevname:"saverdevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
+const ENTER_ACT = {spin:"spinok", spin2:"spinok", pin:"unlock", barkey:"syncjoin", devname:"savedevname", rdevname:"saverdevname", newadmin:"setadmin", newgest:"setgest", newsup:"setsup"};
 document.addEventListener("keydown", e=>{
   if(e.key !== "Enter" || !e.target || !ENTER_ACT[e.target.id]) return;
   const btn = document.querySelector(`[data-act="${ENTER_ACT[e.target.id]}"]`);
